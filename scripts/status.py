@@ -1,6 +1,6 @@
 """Print (and save as JSON) what is finished and what is left, for planning the next GPU session.
 
-    python scripts/status.py --work /kaggle/working/tl --data-root /kaggle/input/target-locker-testdata
+    python scripts/status.py --work /content/drive/MyDrive/target_locker_budget --data-root /content/tl/data
 """
 import argparse
 import json

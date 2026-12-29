@@ -104,7 +104,7 @@ def run_dataset(make_tracker, dataset, out_dir: Path, cfg: Config, max_frames=No
     """``make_tracker(fps)`` returns a fresh TargetLocker; failures are logged and skipped.
 
     ``deadline`` (UNIX time): no new video is started after it, so a time-limited session
-    (Kaggle: 12 h) ends cleanly and the next session resumes where this one stopped."""
+    (e.g. Colab) ends cleanly and the next session resumes where this one stopped."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     cfg.save(out_dir / "config.json")

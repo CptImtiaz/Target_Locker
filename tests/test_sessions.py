@@ -1,4 +1,4 @@
-"""Session-splitting helpers used on Kaggle: shards, subsample, deadline resume, launcher, status."""
+"""Session-splitting helpers: shards, subsample, deadline resume, launcher, status."""
 import json
 import shutil
 import subprocess

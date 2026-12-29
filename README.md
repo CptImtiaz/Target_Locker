@@ -42,11 +42,10 @@ target_locker/        the method and the experiment code (importable package)
 configs/default.yaml      base configuration
 configs/experiments.yaml  main comparison, 15 ablations, 6 sensitivity sweeps
 scripts/                  prepare_data, dataset_stats, train, run_experiments, make_report, gradcam, complexity,
-                          parallel (one shard per GPU), status (what is left), kaggle_publish_data
-notebooks/                Target_Locker_Experiments.ipynb (Colab), Kaggle_Target_Locker.ipynb (2x T4, re-run per session),
-                          Colab_Target_Locker.ipynb (same budget plan on one Colab GPU, re-run per session),
+                          parallel (one shard per GPU), status (what is left)
+notebooks/                Target_Locker_Experiments.ipynb (Colab, full test sets),
+                          Colab_Target_Locker.ipynb (budget plan on one Colab GPU, re-run per session),
                           App_Interface.ipynb (demo)
-kaggle/kernel-metadata.json  Kaggle kernel template; docs/KAGGLE.md is the step-by-step guide
 app/app_interface.py      Colab click-to-track app
 third_party/sam2_streaming  SAM2 real-time camera predictor (Apache-2.0)
 tests/                    38 CPU tests incl. an end-to-end run on synthetic videos
@@ -72,7 +71,7 @@ Bugs 1-4 were confirmed by running the original code before the rewrite.
 
 ## 3. Quick start (Colab)
 
-For the budget plan of `docs/KAGGLE.md`, open `notebooks/Colab_Target_Locker.ipynb` in Colab and choose Run all once per session.
+For the budget plan (section 8), open `notebooks/Colab_Target_Locker.ipynb` in Colab and choose Run all once per session.
 For the full test sets, open `notebooks/Target_Locker_Experiments.ipynb` in Colab with a GPU and run the cells top to bottom.
 Everything is resumable and saved to Google Drive. The same steps from a shell:
 
@@ -210,12 +209,11 @@ Run the speed check in the notebook (300 frames) and multiply. The main comparis
 is the expensive part; ablations and sensitivity use the mini protocol. Runs resume at the video
 level, so the work can be spread over several Colab sessions.
 
-**Kaggle (GPU T4 x2, 30 h/week).** `notebooks/Kaggle_Target_Locker.ipynb` runs a 30-hour budget plan:
-training on LaSOT train, then the 4 main methods on LaSOT mini (70) + LaSOT_ext mini (15) + UAV20L (20),
-then 7 core ablations on every 2nd of those videos, then the report. Both GPUs work at once
-(`scripts/parallel.py` gives each GPU half of the videos with `--shard i/2`). Each session stops starting
-new videos at 11 h 15 min, and the next session continues from the saved output. `scripts/status.py`
-lists what is left. See [docs/KAGGLE.md](docs/KAGGLE.md) for the commands.
+**Budget plan (one Colab GPU, several sessions).** `notebooks/Colab_Target_Locker.ipynb` trains on LaSOT train,
+then runs the 4 main methods on LaSOT mini (70) + LaSOT_ext mini (15) + UAV20L (20), then 7 core ablations on
+every 2nd of those videos, then the report. Results are kept on Google Drive, and each session continues where
+the last one stopped. `scripts/status.py` lists what is left. On a machine with several GPUs,
+`scripts/parallel.py` gives each one its share of the videos (`--shard i/n`).
 
 ## 9. Honest notes
 
