@@ -113,7 +113,7 @@ The report folder then holds `summary.md`, `tables/` (CSV, Markdown, LaTeX `book
 |---|---|---|---|
 | LaSOT test (Fan et al., CVPR 2019) | 280, 70 categories, ~2,500 frames each | main long-term benchmark | automatic (Hugging Face `l-lt/LaSOT`) |
 | LaSOT_ext (Fan et al., IJCV 2021) | 150, 15 new categories, many look-alikes | unseen categories, distractors | automatic (Hugging Face `l-lt/LaSOT-ext`) |
-| UAV20L (Mueller et al., ECCV 2016) | 20 long aerial videos (~2,900 frames each) | unseen domain (drone view), out-of-view | manual: `Dataset_UAV123.zip` from the KAUST UAV123 page, then `prepare_data.py --dataset uav20l --uav-zip ...` |
+| UAV20L (Mueller et al., ECCV 2016) | 20 long aerial videos (~2,900 frames each) | unseen domain (drone view), out-of-view | manual: `Dataset_UAV123.zip` (~13.7 GB, password `uav123`) from https://cemse.kaust.edu.sa/ivul/uav123, then `prepare_data.py --dataset uav20l --uav-zip ...` |
 
 All are initialised from the first-frame box (one-pass protocol). In UAV20L, out-of-view frames are
 NaN rows in the annotation and become the absence label.

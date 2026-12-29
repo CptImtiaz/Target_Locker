@@ -41,8 +41,13 @@ If `status.json` still lists work as left after session 3, run one more session 
 
 1. **Kaggle API token.** In Kaggle, open Settings, then API, then "Create New Token". Put `kaggle.json` in
    `~/.kaggle/` on the machine that runs Claude Code (`chmod 600`). **Never paste the key into a chat.**
-2. **UAV20L.** UAV20L is not downloaded automatically: its licence asks for a manual download. Download
-   `Dataset_UAV123.zip` from the UAV123 page, then upload it as a **private** Kaggle Dataset called `uav123`.
+2. **UAV20L.** UAV20L is part of UAV123. Its licence asks for a manual download, so it is not downloaded automatically.
+   * Official page: https://cemse.kaust.edu.sa/ivul/uav123 (mirror: https://ivul.kaust.edu.sa/benchmark-and-simulator-uav-tracking-dataset)
+   * On that page, click **GoogleDrive** (or FTP) next to "The complete UAV123 & UAV20L datasets (~13.7GB)".
+     The password is `uav123`. You get `Dataset_UAV123.zip`. Do not take the `UAV123_10fps` version.
+   * On Kaggle, open Datasets, then New Dataset. Upload the zip, set it to **Private**, and name it `uav123`.
+     The notebook finds `Dataset_UAV123.zip`, or Kaggle's unzipped copy, by itself.
+   * Cite: M. Mueller, N. Smith, B. Ghanem, "A Benchmark and Simulator for UAV Tracking", ECCV 2016.
 3. **Optional secrets** for publishing the extracted test data, so that later sessions do not download
    ~200 GB again: in the notebook editor, open Add-ons, then Secrets, and add `KAGGLE_USERNAME` and `KAGGLE_KEY`.
 4. **Phone verification** must be done on the Kaggle account. Without it, GPU and internet are unavailable.
