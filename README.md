@@ -160,6 +160,15 @@ with the Hugging Face copy): FOC full occlusion, OV out of view, SV area ratio >
 change > 2, FM centre moves more than the box size between frames, LR a box smaller than 1000 px²,
 LONG > 3000 frames, LONG_ABS an absence of >= 100 frames.
 
+### Cross-dataset comparison
+
+With both datasets evaluated, the report adds a section showing how each method performs on each one:
+a side-by-side table (AUC, P_norm, F, RSR, WRR on LaSOT and LaSOT_ext) with the generalisation gap
+(LaSOT_ext minus LaSOT) and the mean rank over datasets; slope charts (each method's change from
+dataset to dataset); grouped bars per dataset; and a forest plot of Target Locker's paired AUC gain over
+each baseline on each dataset, with 95% CIs and Holm-corrected Wilcoxon p-values. LaSOT_ext categories
+are never seen in training, so the gap measures generalisation to unseen object types.
+
 ## 6. Statistics
 
 All comparisons are paired over the same videos: two-sided Wilcoxon signed-rank test, Holm-Bonferroni

@@ -145,6 +145,20 @@ class TestPipeline(unittest.TestCase):
         wrr = lambda m: float(rows[m]["WRR (%)"] or 0)  # noqa: E731
         self.assertLessEqual(wrr("Target Locker (ours)"), wrr("Model 5 (heuristic)"))
 
+        # cross-dataset section: report the same runs as a second dataset
+        second = self.tmp / "runs" / "synthetic_b"
+        for run in ("sam2_only", "model4_appearance", "model5_heuristic", "target_locker"):
+            shutil.copytree(results / run, second / run, ignore=shutil.ignore_patterns("_eval.pkl"))
+        gts["synthetic_b"] = gts["synthetic"]
+        out2 = self.tmp / "report2"
+        stats2 = make_report(self.tmp / "runs", gts, out2, None, n_boot=300, log=lambda *_: None)
+        self.assertIn("cross_dataset", stats2)
+        for f in ("cross_dataset.md", "cross_dataset.tex", "cross_dataset_gains.csv"):
+            self.assertTrue((out2 / "tables" / f).exists(), f)
+        for f in ("cross_dataset_slopes.pdf", "cross_dataset_bars.pdf", "cross_dataset_gain_forest.pdf"):
+            self.assertTrue((out2 / "figures" / f).exists(), f)
+        self.assertIn("Cross-dataset comparison", (out2 / "summary.md").read_text())
+
     def test_1b_dataset_report(self):
         from target_locker.dataset_viz import dataset_report
         gts = {"synthetic": gt_cache(self.ds, self.tmp / "gt_ds.pkl")}

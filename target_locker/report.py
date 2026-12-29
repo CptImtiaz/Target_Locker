@@ -146,6 +146,7 @@ def make_report(results_root, gts: dict[str, dict], out_dir, artifacts=None, par
     tdir, fdir = out_dir / "tables", out_dir / "figures"
     tdir.mkdir(parents=True, exist_ok=True); fdir.mkdir(parents=True, exist_ok=True)
     summary_md, stats_out = ["# Target Locker - results report\n"], {}
+    cross = {}   # dataset -> {'aggs': {method: agg}, 'per_seq': {method: {key: array}}}
     for dataset, gt in gts.items():
         ddir = results_root / dataset
         if not ddir.exists():
@@ -240,6 +241,9 @@ def make_report(results_root, gts: dict[str, dict], out_dir, artifacts=None, par
                                   ("ci", "95% CI", None, False), ("std", "SD", None, True)],
                         tdir / f"{dataset}_auc_ci", f"{dataset}: AUC with bootstrap 95% CI")
             stats_out[dataset] = stats_ds
+            cross[dataset] = {"aggs": aggs, "per_seq": {m: {k: np.array([evals[m][s].get(k, np.nan) for s in common])
+                                                             for k in PER_SEQ_KEYS} for m in main},
+                              "n": len(common)}
 
         # ---------------- ablations
         if ablation:
@@ -298,12 +302,79 @@ def make_report(results_root, gts: dict[str, dict], out_dir, artifacts=None, par
                              tdir / f"{dataset}_sensitivity", f"{dataset}: parameter sensitivity")
             summary_md += ["\n### Sensitivity\n", md]
 
+    if len(cross) >= 2:
+        summary_md += cross_dataset_report(cross, tdir, fdir, n_boot)
+        stats_out["cross_dataset"] = {ds: {m: {"auc": c["aggs"][m]["auc"], "lt_f": c["aggs"][m]["lt_f"]}
+                                           for m in c["aggs"]} for ds, c in cross.items()}
     if artifacts:
         summary_md += training_report(Path(artifacts), tdir, fdir)
     (out_dir / "stats.json").write_text(json.dumps(stats_out, indent=1, default=lambda o: o.tolist()
                                                    if isinstance(o, np.ndarray) else float(o)))
     (out_dir / "summary.md").write_text("\n".join(summary_md) + "\n")
     return stats_out
+
+
+CROSS_METRICS = [("auc", "AUC", True), ("norm_precision", "P_norm", True), ("lt_f", "F", True),
+                 ("reacq_success", "RSR", True), ("wrong_reacq_rate_pooled", "WRR", False)]
+
+
+def cross_dataset_report(cross: dict, tdir: Path, fdir: Path, n_boot=10000) -> list[str]:
+    """Side-by-side results on every dataset, generalisation gap, and per-dataset gains with CIs."""
+    datasets = list(cross)
+    methods = [m for m in MAIN_ORDER if all(m in cross[d]["aggs"] for d in datasets)]
+    methods += sorted(m for m in cross[datasets[0]]["aggs"]
+                      if m not in methods and all(m in cross[d]["aggs"] for d in datasets))
+    md = ["\n## Cross-dataset comparison\n"]
+    # 1. side-by-side table
+    rows, cols = [], [("method", "Method", None, False)]
+    for d in datasets:
+        for k, lab, hib in CROSS_METRICS:
+            cols.append((f"{d}:{k}", f"{d} {lab} (%)", hib, True))
+    cols += [("gap_auc", f"AUC gap {datasets[1]}-{datasets[0]}", None, False)]
+    for m in methods:
+        r = {"method": display(m)}
+        for d in datasets:
+            for k, _, _ in CROSS_METRICS:
+                r[f"{d}:{k}"] = cross[d]["aggs"][m].get(k, np.nan)
+        r["gap_auc"] = 100 * (cross[datasets[1]]["aggs"][m]["auc"] - cross[datasets[0]]["aggs"][m]["auc"])
+        rows.append(r)
+    md.append(write_table(rows, cols, tdir / "cross_dataset",
+                          "Results on " + " and ".join(f"{d} ({cross[d]['n']} videos)" for d in datasets)))
+    # 2. average rank over datasets (AUC)
+    ranks = {m: [] for m in methods}
+    for d in datasets:
+        order = sorted(methods, key=lambda m: -cross[d]["aggs"][m]["auc"])
+        for i, m in enumerate(order):
+            ranks[m].append(i + 1)
+    md.append("\nMean AUC rank over datasets: " +
+              ", ".join(f"{display(m)} {np.mean(r):.2f}" for m, r in sorted(ranks.items(), key=lambda kv: np.mean(kv[1]))) + "\n")
+    # 3. gain of ours over each baseline on each dataset (paired, Holm within dataset)
+    ref = "target_locker" if "target_locker" in methods else methods[-1]
+    gain_rows, forest = [], []
+    for d in datasets:
+        per = {m: cross[d]["per_seq"][m]["auc"] for m in methods}
+        comp = compare_to_reference(per, ref, True, n_boot)
+        for m, r in comp.items():
+            gain_rows.append({"dataset": d, "vs": display(m), "gain": 100 * r["mean_diff"],
+                              "ci95": f"[{100 * r['ci95_diff'][0]:.2f}, {100 * r['ci95_diff'][1]:.2f}]",
+                              "W/T/L": f"{r['wins']}/{r['ties']}/{r['losses']}", "p_holm": r["p_holm"],
+                              "sig": significance_stars(r["p_holm"])})
+            forest.append({"name": f"{d}: vs {display(m)}", "value": 100 * r["mean_diff"],
+                           "lo": 100 * r["ci95_diff"][0], "hi": 100 * r["ci95_diff"][1],
+                           "stars": significance_stars(r["p_holm"])})
+    md += [f"\n### AUC gain of {display(ref)} on each dataset\n",
+           write_table(gain_rows, [("dataset", "Dataset", None, False), ("vs", "Baseline", None, False),
+                                   ("gain", "AUC gain (pts)", None, False), ("ci95", "95% CI", None, False),
+                                   ("W/T/L", "W/T/L", None, False), ("p_holm", "p (Holm)", None, False),
+                                   ("sig", "", None, False)],
+                       tdir / "cross_dataset_gains", f"AUC gain of {display(ref)} per dataset (paired Wilcoxon)")]
+    names = [display(m) for m in methods]
+    plots.cross_dataset_slopes({display(m): {d: cross[d]["aggs"][m] for d in datasets} for m in methods},
+                               datasets, fdir, "cross_dataset_slopes", plots.color_map(names))
+    plots.cross_dataset_bars({display(m): {d: cross[d]["aggs"][m] for d in datasets} for m in methods},
+                             datasets, fdir, "cross_dataset_bars", plots.color_map(names))
+    plots.gain_forest(forest, fdir, "cross_dataset_gain_forest")
+    return md
 
 
 def training_report(art: Path, tdir: Path, fdir: Path) -> list[str]:

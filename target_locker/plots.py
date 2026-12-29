@@ -266,3 +266,65 @@ def coefficient_bars(coef: dict[str, float], out_dir, name):
     ax.axvline(0, color=TEXT, linewidth=0.8); ax.set_xlabel("Standardised logistic coefficient")
     ax.grid(axis="y", visible=False)
     _save(fig, Path(out_dir) / name)
+
+
+def cross_dataset_slopes(results: dict[str, dict[str, dict]], datasets, out_dir, name, colors=None,
+                         metrics=(("auc", "AUC (%)"), ("lt_f", "F-score (%)"), ("reacq_success", "RSR (%)"))):
+    """One panel per metric: each method is a line from dataset to dataset (shows the generalisation gap)."""
+    plt = _plt()
+    names = list(results)
+    colors = colors or color_map(names)
+    fig, axes = plt.subplots(1, len(metrics), figsize=(3.0 * len(metrics), 2.9))
+    axes = np.atleast_1d(axes)
+    x = np.arange(len(datasets))
+    for ax, (key, label) in zip(axes, metrics):
+        for n in names:
+            ys = [100 * results[n][d].get(key, np.nan) for d in datasets]
+            ax.plot(x, ys, marker="o", color=colors[n], markersize=6, markeredgecolor="white", markeredgewidth=1.5,
+                    linestyle=STYLES[names.index(n) % len(STYLES)], label=n)
+            if np.isfinite(ys[-1]):
+                ax.text(x[-1] + 0.06, ys[-1], f"{ys[-1]:.1f}", fontsize=6.5, va="center", color=TEXT)
+        ax.set_xticks(x); ax.set_xticklabels(datasets, fontsize=8); ax.set_xlim(-0.25, len(datasets) - 0.55)
+        ax.set_ylabel(label); ax.grid(axis="x", visible=False)
+    axes[-1].legend(fontsize=7, loc="upper left", bbox_to_anchor=(1.12, 1.0))
+    _save(fig, Path(out_dir) / name)
+
+
+def cross_dataset_bars(results: dict[str, dict[str, dict]], datasets, out_dir, name, colors=None,
+                       metrics=(("auc", "AUC"), ("norm_precision", "P_norm"), ("lt_f", "F-score"))):
+    """Grouped bars: per metric and dataset, one bar per method (zero baseline)."""
+    plt = _plt()
+    names = list(results)
+    colors = colors or color_map(names)
+    fig, axes = plt.subplots(1, len(datasets), figsize=(3.6 * len(datasets), 2.8), sharey=True)
+    axes = np.atleast_1d(axes)
+    width = 0.8 / max(1, len(names))
+    for ax, d in zip(axes, datasets):
+        for j, n in enumerate(names):
+            vals = [100 * results[n][d].get(k, np.nan) for k, _ in metrics]
+            ax.bar(np.arange(len(metrics)) + j * width - 0.4 + width / 2, vals, width=width * 0.92,
+                   color=colors[n], edgecolor="white", label=n)
+        ax.set_xticks(range(len(metrics))); ax.set_xticklabels([l for _, l in metrics], fontsize=8)
+        ax.set_title(d, fontsize=9, color=TEXT); ax.grid(axis="x", visible=False); ax.set_ylim(0, 100)
+    axes[0].set_ylabel("Score (%)")
+    axes[-1].legend(fontsize=7, loc="upper left", bbox_to_anchor=(1.02, 1.0))
+    _save(fig, Path(out_dir) / name)
+
+
+def gain_forest(rows: list[dict], out_dir, name, label="AUC gain of Target Locker (points)"):
+    """Mean paired gain with 95% CI per (dataset, baseline); zero line = no improvement."""
+    plt = _plt()
+    fig, ax = plt.subplots(figsize=(4.8, 0.3 * len(rows) + 0.9))
+    y = np.arange(len(rows))[::-1]
+    ax.axvline(0, color=GREY, linestyle="--", linewidth=1, zorder=0)
+    for yi, r in zip(y, rows):
+        ax.plot([r["lo"], r["hi"]], [yi, yi], color=TEXT, linewidth=1.2, zorder=1)
+        ax.plot(r["value"], yi, "o", markersize=7, color=PALETTE[0] if r["value"] >= 0 else PALETTE[7],
+                markeredgecolor="white", markeredgewidth=1.5, zorder=2)
+        ax.text(max(r["value"], r["hi"]) + 0.3, yi, f"{r['value']:+.1f} {r.get('stars', '')}", va="center",
+                fontsize=7, color=TEXT)
+    ax.set_yticks(y); ax.set_yticklabels([r["name"] for r in rows], fontsize=7)
+    lo = min(0, np.nanmin([r["lo"] for r in rows])); hi = max(0, np.nanmax([r["hi"] for r in rows]))
+    ax.set_xlim(lo - 1, hi + 0.25 * (hi - lo) + 3)
+    ax.set_xlabel(label); ax.grid(axis="y", visible=False)
+    _save(fig, Path(out_dir) / name)
