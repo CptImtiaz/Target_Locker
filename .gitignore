@@ -6,3 +6,6 @@ artifacts/
 results/
 data/
 *.mp4
+
+# Kaggle push copy of the notebook
+kaggle/*.ipynb

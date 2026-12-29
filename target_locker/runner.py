@@ -100,16 +100,23 @@ def run_sequence(tracker, seq, out_dir: Path, max_side=960, max_frames=None, ove
 
 
 def run_dataset(make_tracker, dataset, out_dir: Path, cfg: Config, max_frames=None, overwrite=False,
-                log=print, timer=None):
-    """``make_tracker(fps)`` returns a fresh TargetLocker; failures are logged and skipped."""
+                log=print, timer=None, deadline: float | None = None):
+    """``make_tracker(fps)`` returns a fresh TargetLocker; failures are logged and skipped.
+
+    ``deadline`` (UNIX time): no new video is started after it, so a time-limited session
+    (Kaggle: 12 h) ends cleanly and the next session resumes where this one stopped."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     cfg.save(out_dir / "config.json")
-    done, failed = 0, []
+    done, failed, stopped = 0, [], False
     for k, name in enumerate(dataset.names):
         if (out_dir / f"{name}_meta.json").exists() and not overwrite:
             done += 1
             continue
+        if deadline is not None and time.time() > deadline:
+            log(f"deadline reached: stopping before {name} ({len(dataset) - k} videos left for the next session)")
+            stopped = True
+            break
         try:
             seq = dataset.load(name)
             tracker = make_tracker(seq.fps)
@@ -121,7 +128,7 @@ def run_dataset(make_tracker, dataset, out_dir: Path, cfg: Config, max_frames=No
             failed.append(name)
             (out_dir / f"{name}_error.txt").write_text(traceback.format_exc())
             log(f"[{k + 1}/{len(dataset)}] {name}: FAILED ({exc})")
-    return {"done": done, "failed": failed}
+    return {"done": done, "failed": failed, "stopped_at_deadline": stopped}
 
 
 # ------------------------------------------------------------------ loading

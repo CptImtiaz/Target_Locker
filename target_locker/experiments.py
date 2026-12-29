@@ -46,6 +46,9 @@ def variants(group: str, base: Config, artifacts="artifacts", path=None) -> dict
     exp = load_experiments(path or REPO / "configs" / "experiments.yaml", artifacts)
     if group in ("main", "ablation"):
         return {name: build_config(base, ov or {}).apply({"name": name}) for name, ov in exp[group].items()}
+    if group == "ablation_core":
+        return {name: build_config(base, exp["ablation"][name] or {}).apply({"name": name})
+                for name in exp["ablation_core"]}
     if group == "sensitivity":
         sens = exp["sensitivity"]
         out = {}

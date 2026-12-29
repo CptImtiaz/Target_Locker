@@ -41,11 +41,14 @@ target_locker/        the method and the experiment code (importable package)
   video.py, video_io.py demo video rendering
 configs/default.yaml      base configuration
 configs/experiments.yaml  main comparison, 15 ablations, 6 sensitivity sweeps
-scripts/                  prepare_data, dataset_stats, train, run_experiments, make_report, gradcam, complexity
-notebooks/                Target_Locker_Experiments.ipynb (full pipeline), App_Interface.ipynb (demo)
+scripts/                  prepare_data, dataset_stats, train, run_experiments, make_report, gradcam, complexity,
+                          parallel (one shard per GPU), status (what is left), kaggle_publish_data
+notebooks/                Target_Locker_Experiments.ipynb (Colab), Kaggle_Target_Locker.ipynb (2x T4, re-run per session),
+                          App_Interface.ipynb (demo)
+kaggle/kernel-metadata.json  Kaggle kernel template; docs/KAGGLE.md is the step-by-step guide
 app/app_interface.py      Colab click-to-track app
 third_party/sam2_streaming  SAM2 real-time camera predictor (Apache-2.0)
-tests/                    32 CPU tests incl. an end-to-end run on synthetic videos
+tests/                    38 CPU tests incl. an end-to-end run on synthetic videos
 ```
 
 Every value that used to be hard-coded (more than 40 thresholds and weights) is in
@@ -204,6 +207,13 @@ LaSOT videos average about 2,500 frames, so the full test set is roughly 700k fr
 Run the speed check in the notebook (300 frames) and multiply. The main comparison on both full sets
 is the expensive part; ablations and sensitivity use the mini protocol. Runs resume at the video
 level, so the work can be spread over several Colab sessions.
+
+**Kaggle (GPU T4 x2, 30 h/week).** `notebooks/Kaggle_Target_Locker.ipynb` runs a 30-hour budget plan:
+training on LaSOT train, then the 4 main methods on LaSOT mini (70) + LaSOT_ext mini (15) + UAV20L (20),
+then 7 core ablations on every 2nd of those videos, then the report. Both GPUs work at once
+(`scripts/parallel.py` gives each GPU half of the videos with `--shard i/2`). Each session stops starting
+new videos at 11 h 15 min, and the next session continues from the saved output. `scripts/status.py`
+lists what is left. See [docs/KAGGLE.md](docs/KAGGLE.md) for the commands.
 
 ## 9. Honest notes
 

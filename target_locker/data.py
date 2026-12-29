@@ -357,3 +357,17 @@ def mini_protocol(names: list[str], per_category: int = 1) -> list[str]:
     for c in sorted(by_cat):
         keep += sorted(by_cat[c], key=lambda s: int(s.rsplit("-", 1)[1]))[:per_category]
     return keep
+
+
+def shard(names: list[str], spec: str | None) -> list[str]:
+    """'0/2' -> every 2nd name starting at 0 (balanced split for parallel GPUs)."""
+    if not spec:
+        return list(names)
+    i, n = (int(v) for v in spec.split("/"))
+    if not 0 <= i < n:
+        raise ValueError(f"bad shard {spec}")
+    return list(names)[i::n]
+
+
+def subsample(names: list[str], every: int = 1) -> list[str]:
+    return list(names)[::max(1, int(every))]

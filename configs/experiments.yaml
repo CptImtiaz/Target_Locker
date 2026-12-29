@@ -72,6 +72,10 @@ ablation:
     <<: *trained
     search: {use_reacquisition: false}
 
+# The most informative ablations, for a limited GPU budget (e.g. 30 h on Kaggle).
+ablation_core: [full, no_identity_head, heuristic_fusion, no_distractor_memory, no_abstention,
+                no_motion_cue, untrusted_memory_updates]
+
 sensitivity:
   # one parameter at a time around target_locker; values applied AFTER calibration
   base: *trained
