@@ -37,14 +37,15 @@ target_locker/        the method and the experiment code (importable package)
   stats.py              Wilcoxon + Holm, bootstrap CIs, effect sizes, Friedman + Nemenyi
   plots.py, report.py   all paper tables (CSV / Markdown / LaTeX) and figures (PDF / PNG)
   explain.py            Grad-CAM for identity verification, parameters / FLOPs
+  dataset_viz.py        dataset statistics, example frames, preprocessing-steps figure
   video.py, video_io.py demo video rendering
 configs/default.yaml      base configuration
 configs/experiments.yaml  main comparison, 15 ablations, 6 sensitivity sweeps
-scripts/                  prepare_data, train, run_experiments, make_report, gradcam, complexity
+scripts/                  prepare_data, dataset_stats, train, run_experiments, make_report, gradcam, complexity
 notebooks/                Target_Locker_Experiments.ipynb (full pipeline), App_Interface.ipynb (demo)
 app/app_interface.py      Colab click-to-track app
 third_party/sam2_streaming  SAM2 real-time camera predictor (Apache-2.0)
-tests/                    30 CPU tests incl. an end-to-end run on synthetic videos
+tests/                    31 CPU tests incl. an end-to-end run on synthetic videos
 ```
 
 Every value that used to be hard-coded (more than 40 thresholds and weights) is in
@@ -121,6 +122,23 @@ many ablation and sensitivity runs; the main comparison uses the full sets.
 | Main | `sam2_only` (SAM2.1-T as is), `model4_appearance` (appearance-only re-acquisition), `model5_heuristic` (training-free Model 5, fixed), `target_locker` (ours), plus any imported external tracker |
 | Ablation (vs `full`) | no identity head; heuristic fusion; no calibration; no appearance / motion / geometry / colour cue (fusion retrained without that cue); no distractor memory; no abstention; gate k=1; gate k=3; no geometry validator; no camera compensation; memory updated from untrusted frames; no re-acquisition |
 | Sensitivity | verify period, search period, detector threshold, acceptance probability, probability margin, Kalman process noise |
+
+### Preprocessing (standard protocol, no test-time augmentation)
+
+| Step | Applied to | Detail |
+|---|---|---|
+| Resize | every frame | long side <= 960 px; predicted boxes are scaled back to the original resolution before scoring |
+| Colour | model inputs | OpenCV BGR -> RGB (Model 5 passed BGR to SAM2) |
+| SAM2.1 input | tracker | 1024x1024 (stretched), ImageNet mean/std |
+| Grounding DINO input | re-acquisition search | short side 800, long side <= 1333, ImageNet mean/std |
+| Identity crop | verification | box + 12% padding -> SigLIP 2 224x224, mean/std 0.5 |
+| Box jitter | training crops only | +-15% scale, +-10% shift |
+| Absence label | annotations | `full_occlusion` OR `out_of_view`; frame 1 (initialisation) is not scored |
+
+No test videos are filtered and no test frames are enhanced or augmented.
+`scripts/dataset_stats.py` draws every step for one real frame (`<dataset>_preprocessing_<video>.pdf`)
+and writes the dataset statistics table (videos, frames, lengths, absent-frame share, absence events,
+box sizes, attribute counts), distribution plots, attribute bars, visibility timelines and example frames.
 
 ## 5. Metrics
 

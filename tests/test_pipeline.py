@@ -145,6 +145,21 @@ class TestPipeline(unittest.TestCase):
         wrr = lambda m: float(rows[m]["WRR (%)"] or 0)  # noqa: E731
         self.assertLessEqual(wrr("Target Locker (ours)"), wrr("Model 5 (heuristic)"))
 
+    def test_1b_dataset_report(self):
+        from target_locker.dataset_viz import dataset_report
+        gts = {"synthetic": gt_cache(self.ds, self.tmp / "gt_ds.pkl")}
+        out = self.tmp / "ds_report"
+        stats = dataset_report({"synthetic": self.ds}, gts, out, log=lambda *_: None)
+        s = stats["synthetic"]
+        self.assertEqual((s["videos"], s["frames"]), (12, 1440))
+        self.assertAlmostEqual(s["absent_frames_pct"], 25.0)
+        self.assertEqual(s["absence_events"], 12)
+        self.assertEqual(s["attributes"]["FOC"], 12)
+        self.assertTrue((out / "tables" / "dataset_statistics.tex").exists())
+        for f in ("dataset_distributions", "dataset_attributes", "synthetic_visibility_timelines",
+                  "synthetic_examples", "synthetic_preprocessing_box-1"):
+            self.assertTrue((out / "figures" / f"{f}.pdf").exists(), f)
+
     def test_2_gradcam_on_tiny_vit(self):
         from target_locker.explain import SiglipGradCAM, gradcam_figure, parameter_table
 
