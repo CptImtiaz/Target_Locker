@@ -5,37 +5,27 @@ from pathlib import Path
 
 import cv2
 from google.colab import output
-from IPython.display import display, Javascript
+from IPython.display import display, Javascript, FileLink
 
-from thermal_sam2_tracker import (
-    extract_rgb_frames,
-    run_thera,
-    frames_to_video,
-    first_frame,
-    track_thermal_frames_sam2,
-)
+from video_io import extract_rgb_frames, first_frame
+from model4_tracker import track_with_reacquisition
 
 REPO = Path("/content/Target_Locker")
-THERA_RUNTIME = REPO / "proposed_model_2" / "thera_runtime.py"
-THERA_WEIGHTS = Path("/content/thera_weights")
-SAM_WORKDIR = REPO / "SAM2_streaming-main"
 SAM_CKPT = Path("/content/sam2.1_hiera_tiny.pt")
 
-THERA_STEPS = 20
-THERA_PALETTE = "SUNNY"
-MAX_SIDE = 768
+MAX_SIDE = 960
 
 display(Javascript(r"""
 (() => {
-  const old = document.getElementById("tl-app-model2");
+  const old = document.getElementById("tl-app-model4");
   if (old) old.remove();
 
   const root = document.createElement("div");
-  root.id = "tl-app-model2";
+  root.id = "tl-app-model4";
   root.innerHTML = `
   <style>
-    #tl-app-model2{max-width:1050px;margin:14px auto;color:#e8f7ff;font-family:Inter,system-ui,Arial,sans-serif}
-    #tl-app-model2 *{box-sizing:border-box}
+    #tl-app-model4{max-width:1050px;margin:14px auto;color:#e8f7ff;font-family:Inter,system-ui,Arial,sans-serif}
+    #tl-app-model4 *{box-sizing:border-box}
     .shell{overflow:hidden;border-radius:26px;background:radial-gradient(circle at 0 0,rgba(249,115,22,.16),transparent 30%),radial-gradient(circle at 100% 0,rgba(239,68,68,.13),transparent 28%),#030712;border:1px solid rgba(251,146,60,.25);box-shadow:0 30px 80px rgba(0,0,0,.35)}
     .head{padding:22px 26px;border-bottom:1px solid rgba(251,146,60,.14);display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap}
     .kicker{font-size:10px;letter-spacing:4px;color:#fb923c;font-weight:800}
@@ -66,6 +56,10 @@ display(Javascript(r"""
     .card span{display:block;color:#475569;font-size:9px;letter-spacing:1.6px}.card b{display:block;margin-top:4px;color:#fff7ed;font-size:13px}
     .progress{display:none;margin-top:13px;background:#07111f;border-radius:999px;height:8px;overflow:hidden}
     .progress>div{width:0;height:100%;background:linear-gradient(90deg,#fb923c,#ef4444);transition:width .2s ease}
+    .metrics3{display:none;margin-top:14px;grid-template-columns:repeat(4,1fr);gap:9px}
+    .metric3{background:#07111f;border:1px solid rgba(103,232,249,.14);border-radius:12px;padding:10px 12px}
+    .metric3 span{display:block;color:#64748b;font-size:9px;letter-spacing:1.2px}.metric3 b{display:block;color:#e0f2fe;margin-top:4px;font-size:14px}
+    .metric-note{display:none;color:#64748b;font-size:10px;margin-top:8px}
     @keyframes spin{to{transform:rotate(360deg)}} @keyframes scan{from{top:-8%}to{top:100%}}
     @media(max-width:760px){.telemetry{grid-template-columns:repeat(2,1fr)}.info{width:100%;margin-left:0}}
   </style>
@@ -73,9 +67,9 @@ display(Javascript(r"""
   <div class="shell">
     <div class="head">
       <div>
-        <div class="kicker">PROPOSED MODEL 2 // THERA + SAM2.1</div>
-        <div class="title">THERMAL TARGET LOCKER</div>
-        <div class="sub">RGB video → synthetic thermal → click one target → SAM2 tracking.</div>
+        <div class="kicker">PROPOSED MODEL 4 // GROUNDING DINO + SIGLIP 2 REACQUISITION</div>
+        <div class="title">RGB TARGET LOCK // VLM REACQUISITION</div>
+        <div class="sub">RGB → SAM2 tracking → Grounding DINO global search → SigLIP 2 identity check → confirmed re-lock.</div>
       </div>
       <div id="chip" class="chip">SYSTEM READY</div>
     </div>
@@ -86,7 +80,7 @@ display(Javascript(r"""
         <div id="empty" class="empty">
           <div style="font-size:46px">◉</div>
           <div style="font-size:18px;font-weight:900;color:#cbd5e1">LOAD RGB VIDEO</div>
-          <div>Every frame is converted by TherA before target selection.</div>
+          <div>Select one target. When SAM2 loses identity, Model 4 searches the full frame with a deep target re-detector and re-locks from a confirmed bounding box.</div>
           <button id="upload" class="upload">UPLOAD RGB VIDEO</button>
         </div>
         <video id="video" controls playsinline style="display:none"></video>
@@ -102,24 +96,30 @@ display(Javascript(r"""
 
       <div class="controls">
         <button id="newVideo" class="btn" style="display:none">NEW VIDEO</button>
-        <select id="palette" class="selectbox">
-          <option value="SUNNY">Sunny</option>
-          <option value="CLOUDY">Cloudy</option>
-          <option value="RAINY">Rainy</option>
-          <option value="NIGHT">Night</option>
-        </select>
         <button id="select" class="btn" disabled>SELECT TARGET</button>
         <button id="track" class="btn primary" disabled>LOCK & TRACK</button>
         <div id="info" class="info">NO VIDEO LOADED</div>
       </div>
 
+      <div style="margin-top:12px;color:#94a3b8;font-size:12px">Optional target type / description (improves global detection): <input id="targetDesc" placeholder="e.g. car, person, drone — leave blank for SigLIP 2 auto-category" style="width:100%;margin-top:6px;border:1px solid #334155;background:#111827;color:white;padding:10px 12px;border-radius:10px"></div>
       <div id="telemetry" class="telemetry" style="display:none">
         <div class="card"><span>RGB RESOLUTION</span><b id="res">—</b></div>
         <div class="card"><span>FRAME RATE</span><b id="fps">—</b></div>
         <div class="card"><span>FRAMES</span><b id="frames">—</b></div>
-        <div class="card"><span>PIPELINE</span><b>THERA → SAM2</b></div>
+        <div class="card"><span>PIPELINE</span><b>SAM2 → GROUNDING DINO + SIGLIP 2</b></div>
       </div>
       <div id="progress" class="progress"><div id="bar"></div></div>
+      <div id="metrics3" class="metrics3">
+        <div class="metric3"><span>LOSS EVENTS</span><b id="mRetention">—</b></div>
+        <div class="metric3"><span>GLOBAL SEARCH FRAMES</span><b id="mLoss">—</b></div>
+        <div class="metric3"><span>CONFIRMED RE-ACQ</span><b id="mRecovery">—</b></div>
+        <div class="metric3"><span>REJECTED RELOCKS</span><b id="mLatency">—</b></div>
+        <div class="metric3"><span>MEAN VLM SIMILARITY</span><b id="mConfidence">—</b></div>
+        <div class="metric3"><span>LOCKED FRAME FRACTION</span><b id="mJump">—</b></div>
+        <div class="metric3"><span>PROCESSING FPS</span><b id="mTrackFps">—</b></div>
+        <div class="metric3"><span>TRACKER</span><b id="mAlgorithm">SAM2 + VLM</b></div>
+      </div>
+      <div id="metricNote" class="metric-note">Diagnostics only. Without ground truth, these values are not tracking accuracy metrics.</div>
     </div>
   </div>`;
 
@@ -129,9 +129,9 @@ display(Javascript(r"""
     root, file:q("#file"), upload:q("#upload"), newVideo:q("#newVideo"),
     empty:q("#empty"), video:q("#video"), canvas:q("#canvas"), ctx:q("#canvas").getContext("2d"),
     scan:q("#scan"), reticle:q("#reticle"), overlay:q("#overlay"), otitle:q("#otitle"), osub:q("#osub"),
-    palette:q("#palette"), select:q("#select"), track:q("#track"), chip:q("#chip"), info:q("#info"),
+    select:q("#select"), track:q("#track"), chip:q("#chip"), info:q("#info"),
     telemetry:q("#telemetry"), progress:q("#progress"), bar:q("#bar"),
-    res:q("#res"), fps:q("#fps"), frames:q("#frames"), selectedFile:null, target:null
+    res:q("#res"), fps:q("#fps"), frames:q("#frames"), metrics3:q("#metrics3"), metricNote:q("#metricNote"), mRetention:q("#mRetention"), mLoss:q("#mLoss"), mRecovery:q("#mRecovery"), mLatency:q("#mLatency"), mConfidence:q("#mConfidence"), mJump:q("#mJump"), mTrackFps:q("#mTrackFps"), mAlgorithm:q("#mAlgorithm"), selectedFile:null, target:null
   };
   TL2.upload.onclick = () => TL2.file.click();
   TL2.newVideo.onclick = () => TL2.file.click();
@@ -154,12 +154,12 @@ file_meta = output.eval_js(r"""
   A.newVideo.style.display = "inline-block";
   A.overlay.style.display = "flex";
   A.otitle.textContent = "UPLOADING RGB VIDEO";
-  A.osub.textContent = "Preparing RGB frames for TherA…";
+  A.osub.textContent = "Preparing RGB video for GROUNDING DINO + SIGLIP 2…";
   A.chip.textContent = "RGB INPUT";
   A.info.textContent = f.name.toUpperCase();
   A.progress.style.display = "block";
   A.bar.style.width = "2%";
-  return {name:f.name,size:f.size,type:f.type || "video/mp4",palette:A.palette.value};
+  return {name:f.name,size:f.size,type:f.type || "video/mp4"};
 })()
 """)
 
@@ -168,15 +168,14 @@ if not file_meta:
 
 name = file_meta["name"]
 size = int(file_meta["size"])
-THERA_PALETTE = str(file_meta.get("palette","SUNNY")).upper()
 suffix = Path(name).suffix or ".mp4"
 
-job = Path(tempfile.mkdtemp(prefix="thermal-target-locker-", dir="/content"))
+job = Path(tempfile.mkdtemp(prefix="model4-reacq-", dir="/content"))
 video_path = job / f"input{suffix}"
 rgb_dir = job / "rgb_frames"
-thermal_dir = job / "thermal_frames"
-thermal_video = job / "thermal.mp4"
-final_video = job / "output_thermal_tracking.mp4"
+final_video = job / "model4_grounded_reacquisition.mp4"
+metrics_json = job / "metrics_grounded_reacquisition.json"
+metrics_csv = job / "metrics_grounded_reacquisition.csv"
 
 CHUNK = 512 * 1024
 chunks = (size + CHUNK - 1) // CHUNK
@@ -213,7 +212,7 @@ def update_progress(stage, done, total):
         sub = f"Frame {done} / {total}"
     else:
         bar = 68 + int(pct * 0.28)
-        title = "TRACKING THERMAL TARGET"
+        title = "GROUNDING DINO + SIGLIP 2 TRACKING"
         sub = f"Frame {done} / {total}"
 
     output.eval_js(f"""(() => {{
@@ -234,27 +233,17 @@ output.eval_js(f"""(() => {{
   A.frames.textContent={json.dumps(str(meta["frames"]))};
   A.telemetry.style.display="grid";
   A.bar.style.width="25%";
-  A.otitle.textContent="THERA RGB → THERMAL";
-  A.osub.textContent="Converting every frame to synthetic TIR. This is the slowest stage.";
-  A.chip.textContent="THERMAL CONVERSION";
+  A.otitle.textContent="RGB TARGET LOCKER READY";
+  A.osub.textContent="GROUNDING DINO + SIGLIP 2 is ready for target selection.";
+  A.chip.textContent="RGB READY";
   return true;
 }})()""")
 
-run_thera(
-    THERA_RUNTIME,
-    THERA_WEIGHTS,
-    rgb_dir,
-    thermal_dir,
-    palette=THERA_PALETTE,
-    steps=THERA_STEPS,
-)
+rgb0 = first_frame(rgb_dir)
 
-frames_to_video(thermal_dir, thermal_video, meta["fps"])
-thermal0 = first_frame(thermal_dir)
-
-ok, buf = cv2.imencode(".jpg", thermal0, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+ok, buf = cv2.imencode(".jpg", rgb0, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
 if not ok:
-    raise RuntimeError("Could not encode first thermal frame.")
+    raise RuntimeError("Could not encode first RGB frame.")
 img_url = "data:image/jpeg;base64," + base64.b64encode(buf).decode("ascii")
 
 output.eval_js(f"""(async () => {{
@@ -270,8 +259,8 @@ output.eval_js(f"""(async () => {{
   A.overlay.style.display="none";
   A.progress.style.display="none";
   A.select.disabled=false;
-  A.chip.textContent="THERMAL VIDEO READY";
-  A.info.textContent="THERMAL FRAME 1 // SELECT TARGET";
+  A.chip.textContent="RGB VIDEO READY";
+  A.info.textContent="RGB FRAME 1 // SELECT TARGET";
   A.bar.style.width="65%";
   return true;
 }})()""")
@@ -285,7 +274,7 @@ selection = output.eval_js(r"""
   A.select.textContent="CLICK OBJECT";
   A.scan.style.display="block";
   A.chip.textContent="TARGET ACQUISITION";
-  A.info.textContent="CLICK THE TARGET ON THERMAL FRAME 1";
+  A.info.textContent="CLICK THE TARGET ON RGB FRAME 1";
 
   const click = await new Promise(resolve => {
     A.canvas.onclick = ev => {
@@ -315,28 +304,46 @@ selection = output.eval_js(r"""
   A.select.disabled=true;
   A.overlay.style.display="flex";
   A.progress.style.display="block";
-  A.otitle.textContent="SAM2 THERMAL TRACKING";
-  A.osub.textContent="Propagating the selected target through all synthetic thermal frames…";
+  A.otitle.textContent="MODEL 4 TRACKING + RECOVERY";
+  A.osub.textContent="Running SAM2 local tracking and VLM-verified global reacquisition…";
   A.chip.textContent="TRACKING";
   A.bar.style.width="68%";
 
-  return click;
+  return {...click,target_description:(A.root.querySelector("#targetDesc")?.value || "").trim()};
 })()
 """)
 
-tx = int(float(selection["x"]) * thermal0.shape[1] / max(float(selection["cw"]), 1))
-ty = int(float(selection["y"]) * thermal0.shape[0] / max(float(selection["ch"]), 1))
+tx_preview = int(float(selection["x"]) * rgb0.shape[1] / max(float(selection["cw"]), 1))
+ty_preview = int(float(selection["y"]) * rgb0.shape[0] / max(float(selection["ch"]), 1))
 
-track_thermal_frames_sam2(
-    thermal_dir,
-    (tx, ty),
+final_video, model4_metrics = track_with_reacquisition(
+    rgb_dir,
+    (tx_preview, ty_preview),
     meta["fps"],
     final_video,
-    SAM_WORKDIR,
+    metrics_json,
+    metrics_csv,
+    REPO / "SAM2_streaming-main",
     SAM_CKPT,
     max_side=960,
+    target_description=selection.get("target_description", ""),
     progress=update_progress,
 )
+
+output.eval_js(f"""(() => {{
+  const A=window.TL2;
+  A.metrics3.style.display="grid";
+  A.metricNote.style.display="block";
+  A.mRetention.textContent={json.dumps(str(model4_metrics["loss_events"]))};
+  A.mLoss.textContent={json.dumps(str(model4_metrics["global_search_frames"]))};
+  A.mRecovery.textContent={json.dumps(str(model4_metrics["confirmed_reacquisitions"]))};
+  A.mLatency.textContent={json.dumps(str(model4_metrics["rejected_reacquisitions"]))};
+  A.mConfidence.textContent={json.dumps(str(model4_metrics["mean_vlm_similarity"]))};
+  A.mJump.textContent={json.dumps(str(model4_metrics["locked_frame_fraction"]))};
+  A.mTrackFps.textContent={json.dumps(str(model4_metrics["processing_fps"]))};
+  A.mAlgorithm.textContent="SAM2 + Grounding DINO + SigLIP 2";
+  return true;
+}})()""")
 
 if final_video.stat().st_size <= 100 * 1024 * 1024:
     data_url = "data:video/mp4;base64," + base64.b64encode(final_video.read_bytes()).decode("ascii")
@@ -352,7 +359,7 @@ if final_video.stat().st_size <= 100 * 1024 * 1024:
       A.overlay.style.display="none";
       A.progress.style.display="none";
       A.chip.textContent="TRACK COMPLETE";
-      A.info.textContent="SYNTHETIC THERMAL TARGET-LOCKED RESULT";
+      A.info.textContent="RGB TARGET-LOCKED RESULT";
       A.video.play().catch(()=>{{}});
       return true;
     }})()""")
@@ -366,6 +373,10 @@ else:
       return true;
     })()""")
 
-print("✅ Proposed Model 2 complete")
-print("Thermal video:", thermal_video)
+print("✅ Proposed Model 4 GROUNDING DINO + SIGLIP 2 complete")
 print("Tracked output:", final_video)
+print("Diagnostics JSON:", metrics_json)
+print("Per-frame CSV:", metrics_csv)
+display(FileLink(str(final_video)))
+display(FileLink(str(metrics_json)))
+display(FileLink(str(metrics_csv)))
