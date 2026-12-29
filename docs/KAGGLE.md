@@ -17,7 +17,7 @@ and each run carries on from where the last one stopped.
 
 | Part | Videos | Why this size |
 |---|---|---|
-| Training (identity head, fusion, calibration) | LaSOT **train** split: 8 videos/category for the identity head, the next 2 for fusion (every 2nd category) | only the small heads are trained; SAM 2.1, SigLIP 2 and Grounding DINO stay frozen |
+| Training (identity head, fusion, calibration) | LaSOT **train** split: 10 videos/category for the identity head (8 train, 2 validation), the next 2 for fusion (every 2nd category) | only the small heads are trained; SAM 2.1, SigLIP 2 and Grounding DINO stay frozen |
 | Main comparison: SAM2-only, Model 4, Model 5 heuristic, Target Locker | LaSOT mini (1 per category = 70), LaSOT_ext mini (15), UAV20L (all 20) | 3 datasets, so cross-dataset results are real; each method sees the same videos |
 | Core ablations (7): full, no identity head, heuristic fusion, no distractor memory, no abstention, no motion cue, untrusted memory updates | every 2nd video of the main set | the 7 changes reviewers ask about most |
 | Report, statistics, Grad-CAM, complexity | from the runs above | < 1 h |
