@@ -34,6 +34,11 @@ class TestSplitting(unittest.TestCase):
         both = data.shard(data.subsample(names, 2), "0/2") + data.shard(data.subsample(names, 2), "1/2")
         self.assertEqual(sorted(both), sorted(names[::2]))
 
+    def test_mini_protocol_keeps_every_uav20l_video(self):
+        uav = ["bird1", "car1", "car16", "group1", "group2", "person14", "uav1"]
+        self.assertEqual(data.mini_protocol(uav), uav)
+        self.assertEqual(data.mini_protocol(["cat-10", "cat-2", "dog-3", "dog-1"]), ["cat-2", "dog-1"])
+
     def test_ablation_core_is_a_subset_of_ablation(self):
         exp = load_experiments()
         self.assertIn("full", exp["ablation_core"])

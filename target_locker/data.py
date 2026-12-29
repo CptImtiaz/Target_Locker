@@ -349,13 +349,17 @@ def extract_uav20l(zip_path: Path, root: Path) -> list[str]:
 
 
 def mini_protocol(names: list[str], per_category: int = 1) -> list[str]:
-    """Deterministic stratified subset: the first ``per_category`` sequences of every category."""
+    """Deterministic stratified subset: the first ``per_category`` sequences of every category.
+
+    Names without a "-<number>" ending (UAV20L: bird1, group2, ...) have no categories and are all kept."""
     by_cat: dict[str, list[str]] = {}
     for n in names:
         by_cat.setdefault(n.rsplit("-", 1)[0], []).append(n)
     keep = []
     for c in sorted(by_cat):
-        keep += sorted(by_cat[c], key=lambda s: int(s.rsplit("-", 1)[1]))[:per_category]
+        numbered = [n for n in by_cat[c] if re.fullmatch(r"-\d+", n[len(c):])]
+        keep += [n for n in by_cat[c] if n not in numbered]
+        keep += sorted(numbered, key=lambda s: int(s.rsplit("-", 1)[1]))[:per_category]
     return keep
 
 
