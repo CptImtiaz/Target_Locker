@@ -44,6 +44,7 @@ configs/experiments.yaml  main comparison, 15 ablations, 6 sensitivity sweeps
 scripts/                  prepare_data, dataset_stats, train, run_experiments, make_report, gradcam, complexity,
                           parallel (one shard per GPU), status (what is left), kaggle_publish_data
 notebooks/                Target_Locker_Experiments.ipynb (Colab), Kaggle_Target_Locker.ipynb (2x T4, re-run per session),
+                          Colab_Target_Locker.ipynb (same budget plan on one Colab GPU, re-run per session),
                           App_Interface.ipynb (demo)
 kaggle/kernel-metadata.json  Kaggle kernel template; docs/KAGGLE.md is the step-by-step guide
 app/app_interface.py      Colab click-to-track app
@@ -71,7 +72,8 @@ Bugs 1-4 were confirmed by running the original code before the rewrite.
 
 ## 3. Quick start (Colab)
 
-Open `notebooks/Target_Locker_Experiments.ipynb` in Colab with a GPU and run the cells top to bottom.
+For the budget plan of `docs/KAGGLE.md`, open `notebooks/Colab_Target_Locker.ipynb` in Colab and choose Run all once per session.
+For the full test sets, open `notebooks/Target_Locker_Experiments.ipynb` in Colab with a GPU and run the cells top to bottom.
 Everything is resumable and saved to Google Drive. The same steps from a shell:
 
 ```bash
