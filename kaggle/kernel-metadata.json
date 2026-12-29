@@ -1,5 +1,5 @@
 {
- "id": "<your-kaggle-username>/target-locker",
+ "id": "ahmedimtiaz1234/target-locker",
  "title": "Target Locker",
  "code_file": "Kaggle_Target_Locker.ipynb",
  "language": "python",
@@ -8,7 +8,7 @@
  "enable_gpu": true,
  "enable_internet": true,
  "dataset_sources": [
-  "<your-kaggle-username>/uav123"
+  "ahmedimtiaz1234/uav20l-single-file"
  ],
  "kernel_sources": [],
  "competition_sources": [],
