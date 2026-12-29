@@ -1,0 +1,84 @@
+# Experiment design for the journal paper.
+# Every variant = base config (configs/default.yaml) + calibration (if the variant uses it) + overrides.
+# ${artifacts} is replaced by the training output folder (identity head, fusion models, calibration).
+
+trained: &trained
+  paths:
+    identity_head: ${artifacts}/identity_head.pt
+    fusion_model: ${artifacts}/fusion.pt
+    calibration: ${artifacts}/calibration.json
+  fusion: {mode: learned}
+
+main:
+  # B0: SAM2.1-T as is (no verification, no geometry guard, no re-acquisition)
+  sam2_only:
+    local: {use_verification: false, use_geometry_validator: false}
+    search: {use_reacquisition: false}
+  # B1: Model 4 - appearance-only re-acquisition (SigLIP 2 ranking), geometry guard, 2-search gate
+  model4_appearance:
+    fusion: {mode: appearance_only, use_distractor_memory: false}
+  # B2: Model 5 - heuristic multi-cue fusion, training-free (all bugs fixed)
+  model5_heuristic: {}
+  # Proposed: trained identity head + learned, calibrated fusion
+  target_locker: *trained
+
+ablation:
+  # all relative to target_locker (each variant removes exactly one component)
+  full: *trained
+  no_identity_head:
+    <<: *trained
+    paths: {identity_head: null, fusion_model: "${artifacts}/fusion_rawsiglip.pt", calibration: "${artifacts}/calibration_raw.json"}
+  heuristic_fusion:
+    paths: {identity_head: "${artifacts}/identity_head.pt", calibration: "${artifacts}/calibration.json"}
+    fusion: {mode: heuristic}
+  no_calibration:
+    paths: {identity_head: "${artifacts}/identity_head.pt", fusion_model: "${artifacts}/fusion.pt", calibration: null}
+    fusion: {mode: learned}
+  no_appearance_cue:
+    <<: *trained
+    paths: {identity_head: "${artifacts}/identity_head.pt", fusion_model: "${artifacts}/fusion_no_appearance.pt", calibration: "${artifacts}/calibration.json"}
+  no_motion_cue:
+    <<: *trained
+    paths: {identity_head: "${artifacts}/identity_head.pt", fusion_model: "${artifacts}/fusion_no_motion.pt", calibration: "${artifacts}/calibration.json"}
+  no_geometry_cue:
+    <<: *trained
+    paths: {identity_head: "${artifacts}/identity_head.pt", fusion_model: "${artifacts}/fusion_no_geometry.pt", calibration: "${artifacts}/calibration.json"}
+  no_color_cue:
+    <<: *trained
+    paths: {identity_head: "${artifacts}/identity_head.pt", fusion_model: "${artifacts}/fusion_no_color.pt", calibration: "${artifacts}/calibration.json"}
+  no_distractor_memory:
+    <<: *trained
+    paths: {identity_head: "${artifacts}/identity_head.pt", fusion_model: "${artifacts}/fusion_no_distractor.pt", calibration: "${artifacts}/calibration.json"}
+    fusion: {mode: learned, use_distractor_memory: false}
+  no_abstention:
+    <<: *trained
+    decision: {use_abstention: false}
+  gate_k1:
+    <<: *trained
+    decision: {confirmations: 1}
+  gate_k3:
+    <<: *trained
+    decision: {confirmations: 3}
+  no_geometry_validator:
+    <<: *trained
+    local: {use_geometry_validator: false}
+  no_camera_compensation:
+    <<: *trained
+    memory: {use_camera_compensation: false}
+  untrusted_memory_updates:
+    <<: *trained
+    memory: {trusted_update_only: false}
+  no_reacquisition:
+    <<: *trained
+    search: {use_reacquisition: false}
+
+sensitivity:
+  # one parameter at a time around target_locker; values applied AFTER calibration
+  base: *trained
+  sweeps:
+    local.verify_every: [2, 4, 8]
+    search.search_every: [1, 2, 4]
+    search.detector_threshold: [0.18, 0.24, 0.30, 0.36]
+    decision.accept_probability: [0.6, 0.7, 0.8, 0.9]
+    decision.probability_margin: [0.0, 0.05, 0.1, 0.2]
+    memory.kalman_process_noise: [20.0, 60.0, 180.0]

@@ -7,8 +7,10 @@ import cv2
 from google.colab import output
 from IPython.display import display, Javascript, FileLink
 
-from video_io import extract_rgb_frames, first_frame
-from model4_tracker import track_with_reacquisition
+import sys
+sys.path.insert(0, "/content/Target_Locker")
+from target_locker.video_io import extract_rgb_frames, first_frame
+from target_locker.video import track_with_reacquisition
 
 REPO = Path("/content/Target_Locker")
 SAM_CKPT = Path("/content/sam2.1_hiera_tiny.pt")
@@ -17,15 +19,15 @@ MAX_SIDE = 960
 
 display(Javascript(r"""
 (() => {
-  const old = document.getElementById("tl-app-model4");
+  const old = document.getElementById("tl-app-target-locker");
   if (old) old.remove();
 
   const root = document.createElement("div");
-  root.id = "tl-app-model4";
+  root.id = "tl-app-target-locker";
   root.innerHTML = `
   <style>
-    #tl-app-model4{max-width:1050px;margin:14px auto;color:#e8f7ff;font-family:Inter,system-ui,Arial,sans-serif}
-    #tl-app-model4 *{box-sizing:border-box}
+    #tl-app-target-locker{max-width:1050px;margin:14px auto;color:#e8f7ff;font-family:Inter,system-ui,Arial,sans-serif}
+    #tl-app-target-locker *{box-sizing:border-box}
     .shell{overflow:hidden;border-radius:26px;background:radial-gradient(circle at 0 0,rgba(249,115,22,.16),transparent 30%),radial-gradient(circle at 100% 0,rgba(239,68,68,.13),transparent 28%),#030712;border:1px solid rgba(251,146,60,.25);box-shadow:0 30px 80px rgba(0,0,0,.35)}
     .head{padding:22px 26px;border-bottom:1px solid rgba(251,146,60,.14);display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap}
     .kicker{font-size:10px;letter-spacing:4px;color:#fb923c;font-weight:800}
@@ -67,7 +69,7 @@ display(Javascript(r"""
   <div class="shell">
     <div class="head">
       <div>
-        <div class="kicker">PROPOSED MODEL 4 // GROUNDING DINO + SIGLIP 2 REACQUISITION</div>
+        <div class="kicker">TARGET LOCKER (MODEL 5) // SAM2.1 + GROUNDING DINO + SIGLIP 2 + UNIVERSAL MEMORY</div>
         <div class="title">RGB TARGET LOCK // VLM REACQUISITION</div>
         <div class="sub">RGB → SAM2 tracking → Grounding DINO global search → SigLIP 2 identity check → confirmed re-lock.</div>
       </div>
@@ -80,7 +82,7 @@ display(Javascript(r"""
         <div id="empty" class="empty">
           <div style="font-size:46px">◉</div>
           <div style="font-size:18px;font-weight:900;color:#cbd5e1">LOAD RGB VIDEO</div>
-          <div>Select one target. When SAM2 loses identity, Model 4 searches the full frame with a deep target re-detector and re-locks from a confirmed bounding box.</div>
+          <div>Select one target. When SAM2 loses identity, Target Locker searches the full frame with Grounding DINO, verifies identity with SigLIP 2 and multi-cue memory, and re-locks from a confirmed bounding box.</div>
           <button id="upload" class="upload">UPLOAD RGB VIDEO</button>
         </div>
         <video id="video" controls playsinline style="display:none"></video>
@@ -170,10 +172,10 @@ name = file_meta["name"]
 size = int(file_meta["size"])
 suffix = Path(name).suffix or ".mp4"
 
-job = Path(tempfile.mkdtemp(prefix="model4-reacq-", dir="/content"))
+job = Path(tempfile.mkdtemp(prefix="target-locker-", dir="/content"))
 video_path = job / f"input{suffix}"
 rgb_dir = job / "rgb_frames"
-final_video = job / "model4_grounded_reacquisition.mp4"
+final_video = job / "target_locker_result.mp4"
 metrics_json = job / "metrics_grounded_reacquisition.json"
 metrics_csv = job / "metrics_grounded_reacquisition.csv"
 
@@ -304,7 +306,7 @@ selection = output.eval_js(r"""
   A.select.disabled=true;
   A.overlay.style.display="flex";
   A.progress.style.display="block";
-  A.otitle.textContent="MODEL 4 TRACKING + RECOVERY";
+  A.otitle.textContent="TARGET LOCKER TRACKING + RECOVERY";
   A.osub.textContent="Running SAM2 local tracking and VLM-verified global reacquisition…";
   A.chip.textContent="TRACKING";
   A.bar.style.width="68%";
@@ -316,14 +318,14 @@ selection = output.eval_js(r"""
 tx_preview = int(float(selection["x"]) * rgb0.shape[1] / max(float(selection["cw"]), 1))
 ty_preview = int(float(selection["y"]) * rgb0.shape[0] / max(float(selection["ch"]), 1))
 
-final_video, model4_metrics = track_with_reacquisition(
+final_video, tl_metrics = track_with_reacquisition(
     rgb_dir,
     (tx_preview, ty_preview),
     meta["fps"],
     final_video,
     metrics_json,
     metrics_csv,
-    REPO / "SAM2_streaming-main",
+    REPO / "third_party" / "sam2_streaming",
     SAM_CKPT,
     max_side=960,
     target_description=selection.get("target_description", ""),
@@ -334,14 +336,14 @@ output.eval_js(f"""(() => {{
   const A=window.TL2;
   A.metrics3.style.display="grid";
   A.metricNote.style.display="block";
-  A.mRetention.textContent={json.dumps(str(model4_metrics["loss_events"]))};
-  A.mLoss.textContent={json.dumps(str(model4_metrics["global_search_frames"]))};
-  A.mRecovery.textContent={json.dumps(str(model4_metrics["confirmed_reacquisitions"]))};
-  A.mLatency.textContent={json.dumps(str(model4_metrics["rejected_reacquisitions"]))};
-  A.mConfidence.textContent={json.dumps(str(model4_metrics["mean_vlm_similarity"]))};
-  A.mJump.textContent={json.dumps(str(model4_metrics["locked_frame_fraction"]))};
-  A.mTrackFps.textContent={json.dumps(str(model4_metrics["processing_fps"]))};
-  A.mAlgorithm.textContent="SAM2 + Grounding DINO + SigLIP 2";
+  A.mRetention.textContent={json.dumps(str(tl_metrics["loss_events"]))};
+  A.mLoss.textContent={json.dumps(str(tl_metrics["global_search_frames"]))};
+  A.mRecovery.textContent={json.dumps(str(tl_metrics["confirmed_reacquisitions"]))};
+  A.mLatency.textContent={json.dumps(str(tl_metrics["rejected_reacquisitions"]))};
+  A.mConfidence.textContent={json.dumps(str(tl_metrics["mean_vlm_similarity"]))};
+  A.mJump.textContent={json.dumps(str(tl_metrics["locked_frame_fraction"]))};
+  A.mTrackFps.textContent={json.dumps(str(tl_metrics["processing_fps"]))};
+  A.mAlgorithm.textContent="Target Locker: SAM2.1 + Grounding DINO + SigLIP 2 + memory";
   return true;
 }})()""")
 
@@ -373,7 +375,7 @@ else:
       return true;
     })()""")
 
-print("✅ Proposed Model 4 GROUNDING DINO + SIGLIP 2 complete")
+print("✅ Target Locker (Model 5) complete")
 print("Tracked output:", final_video)
 print("Diagnostics JSON:", metrics_json)
 print("Per-frame CSV:", metrics_csv)
