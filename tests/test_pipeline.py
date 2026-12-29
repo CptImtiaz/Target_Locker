@@ -150,6 +150,10 @@ class TestPipeline(unittest.TestCase):
         for run in ("sam2_only", "model4_appearance", "model5_heuristic", "target_locker"):
             shutil.copytree(results / run, second / run, ignore=shutil.ignore_patterns("_eval.pkl"))
         gts["synthetic_b"] = gts["synthetic"]
+        third = self.tmp / "runs" / "synthetic_c"
+        for run in ("sam2_only", "model4_appearance", "model5_heuristic", "target_locker"):
+            shutil.copytree(results / run, third / run, ignore=shutil.ignore_patterns("_eval.pkl"))
+        gts["synthetic_c"] = gts["synthetic"]
         out2 = self.tmp / "report2"
         stats2 = make_report(self.tmp / "runs", gts, out2, None, n_boot=300, log=lambda *_: None)
         self.assertIn("cross_dataset", stats2)
@@ -158,6 +162,9 @@ class TestPipeline(unittest.TestCase):
         for f in ("cross_dataset_slopes.pdf", "cross_dataset_bars.pdf", "cross_dataset_gain_forest.pdf"):
             self.assertTrue((out2 / "figures" / f).exists(), f)
         self.assertIn("Cross-dataset comparison", (out2 / "summary.md").read_text())
+        header = (out2 / "tables" / "cross_dataset.csv").read_text().splitlines()[0]
+        self.assertIn("synthetic_c AUC", header)
+        self.assertIn("AUC gap synthetic_c - synthetic", header)
 
     def test_1b_dataset_report(self):
         from target_locker.dataset_viz import dataset_report
@@ -173,6 +180,32 @@ class TestPipeline(unittest.TestCase):
         for f in ("dataset_distributions", "dataset_attributes", "synthetic_visibility_timelines",
                   "synthetic_examples", "synthetic_preprocessing_box-1"):
             self.assertTrue((out / "figures" / f"{f}.pdf").exists(), f)
+
+    def test_1c_uav20l_layout(self):
+        import cv2, zipfile
+        base = self.tmp / "uav_src" / "UAV123"
+        (base / "anno" / "UAV20L").mkdir(parents=True)
+        (base / "data_seq" / "UAV123" / "car16").mkdir(parents=True)
+        (base / "data_seq" / "UAV123" / "bike1_short").mkdir(parents=True)   # UAV123-only video, not extracted
+        rows = ["10,10,20,30"] * 5 + ["NaN,NaN,NaN,NaN"] * 3 + ["12,10,20,30"] * 4
+        (base / "anno" / "UAV20L" / "car16.txt").write_text("\n".join(rows))
+        for i in range(12):
+            cv2.imwrite(str(base / "data_seq" / "UAV123" / "car16" / f"{i + 1:06d}.jpg"), np.zeros((60, 80, 3), np.uint8))
+        cv2.imwrite(str(base / "data_seq" / "UAV123" / "bike1_short" / "000001.jpg"), np.zeros((8, 8, 3), np.uint8))
+        zp = self.tmp / "Dataset_UAV123.zip"
+        with zipfile.ZipFile(zp, "w") as zf:
+            for f in (self.tmp / "uav_src").rglob("*"):
+                if f.is_file():
+                    zf.write(f, f.relative_to(self.tmp / "uav_src"))
+        root = self.tmp / "uav20l"
+        self.assertEqual(data.extract_uav20l(zp, root), ["car16"])
+        self.assertFalse((root / "UAV123" / "data_seq" / "UAV123" / "bike1_short").exists())
+        ds = data.get_dataset("uav20l", root)
+        seq = ds.load("car16")
+        self.assertEqual(seq.category, "car")
+        self.assertEqual(seq.absent.tolist(), [False] * 5 + [True] * 3 + [False] * 4)
+        self.assertTrue(np.isfinite(seq.gt).all())
+        self.assertTrue(seq.attributes["OV"])
 
     def test_2_gradcam_on_tiny_vit(self):
         from target_locker.explain import SiglipGradCAM, gradcam_figure, parameter_table

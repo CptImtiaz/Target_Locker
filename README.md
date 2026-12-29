@@ -31,7 +31,7 @@ target_locker/        the method and the experiment code (importable package)
   geometry.py           mask-leak (shadow) guard, box utilities
   heads.py              IdentityHead, FusionModel (the trained parts)
   training.py           data collection, training, calibration
-  data.py               LaSOT, LaSOT_ext, generic folder datasets; GT-derived attributes
+  data.py               LaSOT, LaSOT_ext, UAV20L, generic folder datasets; GT-derived attributes
   runner.py             benchmark runner (resumable), external-result import
   metrics.py            OPE, long-term, re-acquisition, calibration metrics
   stats.py              Wilcoxon + Holm, bootstrap CIs, effect sizes, Friedman + Nemenyi
@@ -45,7 +45,7 @@ scripts/                  prepare_data, dataset_stats, train, run_experiments, m
 notebooks/                Target_Locker_Experiments.ipynb (full pipeline), App_Interface.ipynb (demo)
 app/app_interface.py      Colab click-to-track app
 third_party/sam2_streaming  SAM2 real-time camera predictor (Apache-2.0)
-tests/                    31 CPU tests incl. an end-to-end run on synthetic videos
+tests/                    32 CPU tests incl. an end-to-end run on synthetic videos
 ```
 
 Every value that used to be hard-coded (more than 40 thresholds and weights) is in
@@ -84,7 +84,9 @@ python scripts/prepare_data.py --dataset lasot_ext --root data/lasot_ext
 python scripts/train.py --stage all --lasot-root data/lasot_train --artifacts artifacts
 
 # experiments
-for ds in lasot lasot_ext; do
+python scripts/prepare_data.py --dataset uav20l   --root data/uav20l --uav-zip Dataset_UAV123.zip   # manual download
+
+for ds in lasot lasot_ext uav20l; do
   python scripts/run_experiments.py --dataset $ds --data-root data/$ds --group main        --artifacts artifacts
   python scripts/run_experiments.py --dataset $ds --data-root data/$ds --group ablation    --protocol mini --artifacts artifacts
   python scripts/run_experiments.py --dataset $ds --data-root data/$ds --group sensitivity --protocol mini --artifacts artifacts
@@ -94,7 +96,7 @@ done
 python scripts/complexity.py --artifacts artifacts --results results/runs/lasot/target_locker --out artifacts/complexity.json
 python scripts/gradcam.py    --data-root data/lasot --artifacts artifacts --out results/report/figures
 python scripts/make_report.py --results results/runs --out results/report --artifacts artifacts \
-       --dataset lasot=data/lasot --dataset lasot_ext=data/lasot_ext
+       --dataset lasot=data/lasot --dataset lasot_ext=data/lasot_ext --dataset uav20l=data/uav20l
 ```
 
 The report folder then holds `summary.md`, `tables/` (CSV, Markdown, LaTeX `booktabs`) and
@@ -102,9 +104,19 @@ The report folder then holds `summary.md`, `tables/` (CSV, Markdown, LaTeX `book
 
 ## 4. Experimental protocol
 
-**Datasets.** LaSOT test split (280 videos, 70 categories; Fan et al., CVPR 2019) and LaSOT_ext
-(150 videos, 15 new categories with many look-alike objects; Fan et al., IJCV 2021). Both are
-initialised from the first-frame box, as in the official one-pass protocol.
+**Datasets (three test benchmarks).**
+
+| Dataset | Videos | Role | Download |
+|---|---|---|---|
+| LaSOT test (Fan et al., CVPR 2019) | 280, 70 categories, ~2,500 frames each | main long-term benchmark | automatic (Hugging Face `l-lt/LaSOT`) |
+| LaSOT_ext (Fan et al., IJCV 2021) | 150, 15 new categories, many look-alikes | unseen categories, distractors | automatic (Hugging Face `l-lt/LaSOT-ext`) |
+| UAV20L (Mueller et al., ECCV 2016) | 20 long aerial videos (~2,900 frames each) | unseen domain (drone view), out-of-view | manual: `Dataset_UAV123.zip` from the KAUST UAV123 page, then `prepare_data.py --dataset uav20l --uav-zip ...` |
+
+All are initialised from the first-frame box (one-pass protocol). In UAV20L, out-of-view frames are
+NaN rows in the annotation and become the absence label.
+
+**Generalisation.** Training uses LaSOT only, so LaSOT_ext tests unseen categories and UAV20L an
+unseen viewpoint and domain.
 
 **No test leakage.** The identity head uses the first 8 *training* videos of every LaSOT category.
 The fusion data use 2 *other* training videos per category. Validation for early stopping,
@@ -163,11 +175,11 @@ LONG > 3000 frames, LONG_ABS an absence of >= 100 frames.
 ### Cross-dataset comparison
 
 With both datasets evaluated, the report adds a section showing how each method performs on each one:
-a side-by-side table (AUC, P_norm, F, RSR, WRR on LaSOT and LaSOT_ext) with the generalisation gap
-(LaSOT_ext minus LaSOT) and the mean rank over datasets; slope charts (each method's change from
+a side-by-side table (AUC, P_norm, F, RSR, WRR on LaSOT, LaSOT_ext and UAV20L) with the generalisation gap
+(each dataset minus LaSOT) and the mean rank over datasets; slope charts (each method's change from
 dataset to dataset); grouped bars per dataset; and a forest plot of Target Locker's paired AUC gain over
 each baseline on each dataset, with 95% CIs and Holm-corrected Wilcoxon p-values. LaSOT_ext categories
-are never seen in training, so the gap measures generalisation to unseen object types.
+and UAV20L's aerial domain are never seen in training, so the gaps measure generalisation.
 
 ## 6. Statistics
 

@@ -1,4 +1,5 @@
-"""Datasets: LaSOT (test split, 280 videos), LaSOT_ext (150 videos) and a generic folder format.
+"""Datasets: LaSOT (test split, 280 videos), LaSOT_ext (150 videos), UAV20L (20 long aerial videos)
+and a generic folder format.
 
 Expected layout after download (one folder per category, as on Hugging Face):
 
@@ -104,6 +105,10 @@ def _build_sequence(name, category, frames, gt_text, occ_text=None, oov_text=Non
     gt = gt[:n]
     occ = _read_flags(occ_text, n) if occ_text else np.zeros(n, bool)
     oov = _read_flags(oov_text, n) if oov_text else np.zeros(n, bool)
+    missing = ~np.isfinite(gt).all(1)                 # UAV123/UAV20L: NaN rows = target out of view
+    if missing.any():
+        oov = oov | missing
+        gt = np.where(np.isfinite(gt), gt, 0.0)
     if hasattr(frames, "members"):
         frames.members = frames.members[:n]
     if hasattr(frames, "paths"):
@@ -159,6 +164,8 @@ def derive_attributes(seq: Sequence) -> dict:
              "LONG": len(gt) > 3000, "LONG_ABS": False}
     attrs["FOC"] = bool(seq.full_occlusion.any()) if seq.full_occlusion is not None else bool(seq.absent.any())
     attrs["OV"] = bool(seq.out_of_view.any()) if seq.out_of_view is not None else False
+    if seq.full_occlusion is None and seq.out_of_view is not None:   # single absence label (UAV20L)
+        attrs["FOC"] = False
     if vis.sum() >= 2:
         g = gt[vis]
         area = g[:, 2] * g[:, 3]
@@ -245,6 +252,37 @@ def folder_dataset(root, name="custom") -> Dataset:
     return Dataset(name, seqs, lambda n: load_sequence_folder(root / n))
 
 
+# ------------------------------------------------------------------ UAV20L
+def _find_dir(root: Path, pattern: str):
+    hits = sorted(p for p in Path(root).glob(pattern) if p.is_dir())
+    return hits[0] if hits else None
+
+
+def uav20l(root) -> Dataset:
+    """UAV20L (Mueller et al., ECCV 2016): 20 long aerial videos from the UAV123 release.
+
+    Layout inside the official Dataset_UAV123.zip (extracted under <root>):
+        .../anno/UAV20L/<name>.txt         x,y,w,h per frame, NaN rows = target out of view
+        .../data_seq/UAV123/<name>/000001.jpg
+    """
+    root = Path(root)
+    anno = _find_dir(root, "**/anno/UAV20L")
+    frames_root = _find_dir(root, "**/data_seq/UAV123")
+    if anno is None or frames_root is None:
+        raise FileNotFoundError(f"UAV20L not found under {root} (need anno/UAV20L and data_seq/UAV123)")
+    names = sorted(p.stem for p in anno.glob("*.txt"))
+
+    def load(name):
+        img_dir = frames_root / name
+        paths = sorted(p for p in img_dir.iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png"))
+        seq = _build_sequence(name, re.sub(r"\d+$", "", name) or name, FolderFrames(paths),
+                              (anno / f"{name}.txt").read_text())
+        seq.full_occlusion = None                     # UAV20L has one absence label (NaN rows)
+        seq.attributes = derive_attributes(seq)
+        return seq
+    return Dataset("UAV20L", names, load)
+
+
 def get_dataset(name: str, root, zip_dir=None) -> Dataset:
     key = name.lower().replace("-", "_")
     if key in ("lasot", "lasot_test"):
@@ -253,6 +291,8 @@ def get_dataset(name: str, root, zip_dir=None) -> Dataset:
         return lasot(root, "train", zip_dir)
     if key in ("lasot_ext", "lasotext"):
         return lasot_ext(root, zip_dir)
+    if key == "uav20l":
+        return uav20l(root)
     return folder_dataset(root, name)
 
 
@@ -286,6 +326,26 @@ def extract_sequences(zip_path: Path, names, root: Path) -> list[Path]:
                     fh.write(src.read())
             out.append(target)
     return out
+
+
+def extract_uav20l(zip_path: Path, root: Path) -> list[str]:
+    """Extract only the UAV20L annotations and their frame folders from Dataset_UAV123.zip."""
+    root = Path(root)
+    with zipfile.ZipFile(zip_path) as zf:
+        members = zf.namelist()
+        annos = [m for m in members if re.search(r"anno/UAV20L/[^/]+\.txt$", m)]
+        names = sorted(Path(m).stem for m in annos)
+        want = re.compile(r"data_seq/UAV123/(" + "|".join(map(re.escape, names)) + r")/[^/]+$") if names else None
+        for m in members:
+            if m.endswith("/") or not (m in annos or (want and want.search(m))):
+                continue
+            dst = root / m
+            if dst.exists():
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(m) as src, open(dst, "wb") as fh:
+                fh.write(src.read())
+    return names
 
 
 def mini_protocol(names: list[str], per_category: int = 1) -> list[str]:

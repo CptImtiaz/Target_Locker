@@ -330,13 +330,14 @@ def cross_dataset_report(cross: dict, tdir: Path, fdir: Path, n_boot=10000) -> l
     for d in datasets:
         for k, lab, hib in CROSS_METRICS:
             cols.append((f"{d}:{k}", f"{d} {lab} (%)", hib, True))
-    cols += [("gap_auc", f"AUC gap {datasets[1]}-{datasets[0]}", None, False)]
+    cols += [(f"gap:{d}", f"AUC gap {d} - {datasets[0]}", None, False) for d in datasets[1:]]
     for m in methods:
         r = {"method": display(m)}
         for d in datasets:
             for k, _, _ in CROSS_METRICS:
                 r[f"{d}:{k}"] = cross[d]["aggs"][m].get(k, np.nan)
-        r["gap_auc"] = 100 * (cross[datasets[1]]["aggs"][m]["auc"] - cross[datasets[0]]["aggs"][m]["auc"])
+        for d in datasets[1:]:
+            r[f"gap:{d}"] = 100 * (cross[d]["aggs"][m]["auc"] - cross[datasets[0]]["aggs"][m]["auc"])
         rows.append(r)
     md.append(write_table(rows, cols, tdir / "cross_dataset",
                           "Results on " + " and ".join(f"{d} ({cross[d]['n']} videos)" for d in datasets)))
