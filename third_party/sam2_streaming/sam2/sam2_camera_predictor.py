@@ -19,6 +19,9 @@ import cv2
 class SAM2CameraPredictor(SAM2Base):
     """The predictor class to handle user interactions and manage inference states."""
 
+    # storage type of the memory features; must match the autocast type
+    memory_dtype = torch.bfloat16
+
     def __init__(
         self,
         fill_hole_area=0,
@@ -800,7 +803,7 @@ class SAM2CameraPredictor(SAM2Base):
         storage_device = self.condition_state["storage_device"]
         maskmem_features = current_out["maskmem_features"]
         if maskmem_features is not None:
-            maskmem_features = maskmem_features.to(torch.bfloat16)
+            maskmem_features = maskmem_features.to(self.memory_dtype)
             maskmem_features = maskmem_features.to(storage_device, non_blocking=True)
         pred_masks_gpu = current_out["pred_masks"]
         # potentially fill holes in the predicted masks
@@ -1080,7 +1083,7 @@ class SAM2CameraPredictor(SAM2Base):
         storage_device = self.condition_state["storage_device"]
         maskmem_features = current_out["maskmem_features"]
         if maskmem_features is not None:
-            maskmem_features = maskmem_features.to(torch.bfloat16)
+            maskmem_features = maskmem_features.to(self.memory_dtype)
             maskmem_features = maskmem_features.to(storage_device, non_blocking=True)
         pred_masks_gpu = current_out["pred_masks"]
         # potentially fill holes in the predicted masks
@@ -1131,7 +1134,7 @@ class SAM2CameraPredictor(SAM2Base):
 
         # optionally offload the output to CPU memory to save GPU space
         storage_device = self.condition_state["storage_device"]
-        maskmem_features = maskmem_features.to(torch.bfloat16)
+        maskmem_features = maskmem_features.to(self.memory_dtype)
         maskmem_features = maskmem_features.to(storage_device, non_blocking=True)
         # "maskmem_pos_enc" is the same across frames, so we only need to store one copy of it
         maskmem_pos_enc = self._get_maskmem_pos_enc(

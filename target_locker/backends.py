@@ -78,7 +78,10 @@ class SAM2Segmenter:
             ckpt = repo_root / ckpt
         self.predictor = build_sam2_camera_predictor(cfg.paths.sam2_config, str(ckpt), device=cfg.runtime.device)
         self.predictor.fill_hole_area = 0
-        self.dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+        # native bfloat16 needs Ampere (8.0) or newer; older GPUs such as the T4 only emulate it, very slowly
+        native_bf16 = torch.cuda.get_device_capability()[0] >= 8
+        self.dtype = torch.bfloat16 if native_bf16 else torch.float16
+        self.predictor.memory_dtype = self.dtype
         self.timer = timer or Timer()
         self.shape = None
 
