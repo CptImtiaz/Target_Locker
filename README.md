@@ -1,7 +1,7 @@
 # Target Locker
 
 **Memory-guided, abstention-aware re-acquisition for long-term single-object tracking.**
-Proposed Model 5: SAM2.1 tracking + Grounding DINO full-frame search + SigLIP 2 identity verification +
+SAM2.1 tracking + Grounding DINO full-frame search + SigLIP 2 identity verification +
 a trusted multi-cue memory (appearance, motion, geometry, colour) + a distractor memory, with an
 explicit *abstain* decision and a two-search confirmation gate before re-locking.
 
@@ -55,9 +55,9 @@ tests/                    38 CPU tests incl. an end-to-end run on synthetic vide
 Every value that used to be hard-coded (more than 40 thresholds and weights) is in
 `target_locker/config.py`, so ablations and calibration change configuration, not code.
 
-## 2. What was fixed relative to the Model 5 prototype
+## 2. What was fixed relative to the first prototype
 
-| # | Problem in Model 5 | Fix |
+| # | Problem in the prototype | Fix |
 |---|---|---|
 | 1 | Distractor-memory penalty was computed, then ignored by the fusion step | negative similarity is a fusion input, a learned feature and an abstention rule (`distractor_match`) |
 | 2 | Camera-motion "confidence" was the phase-correlation peak, identical for a static and a panning camera | the shift is accumulated and motion memory works in camera-compensated coordinates; the peak is used only as the shift's reliability |
@@ -66,7 +66,7 @@ Every value that used to be hard-coded (more than 40 thresholds and weights) is 
 | 5 | Velocity from the last two points only | constant-velocity Kalman filter, uncertainty grows with time since the last trusted frame |
 | 6 | **SAM2 received OpenCV BGR frames** (it expects RGB) | frames converted to RGB |
 | 7 | SAM2 rebuilt and checkpoint re-read at every re-initialisation attempt | network built once, state reset |
-| 8 | `rerank()` unused, "MODEL 4" label, fusion decisions not logged | removed / corrected; every search round is logged with all features |
+| 8 | `rerank()` unused, wrong label, fusion decisions not logged | removed / corrected; every search round is logged with all features |
 
 Bugs 1-4 were confirmed by running the original code before the rewrite.
 
@@ -136,7 +136,7 @@ many ablation and sensitivity runs; the main comparison uses the full sets.
 
 | Group | Variants |
 |---|---|
-| Main | `sam2_only` (SAM2.1-T as is), `target_locker` (ours), plus any imported external tracker |
+| Main | `sam2_only` (SAM2.1-T as is), `target_locker` (ours), and two published trackers run with their own code: SAMURAI-T and DAM4SAM-T |
 | Ablation (vs `full`) | no identity head; heuristic fusion; no calibration; no appearance / motion / geometry / colour cue (fusion retrained without that cue); no distractor memory; no abstention; gate k=1; gate k=3; no geometry validator; no camera compensation; memory updated from untrusted frames; no re-acquisition |
 | Sensitivity | verify period, search period, detector threshold, acceptance probability, probability margin, Kalman process noise |
 
@@ -145,7 +145,7 @@ many ablation and sensitivity runs; the main comparison uses the full sets.
 | Step | Applied to | Detail |
 |---|---|---|
 | Resize | every frame | long side <= 960 px; predicted boxes are scaled back to the original resolution before scoring |
-| Colour | model inputs | OpenCV BGR -> RGB (Model 5 passed BGR to SAM2) |
+| Colour | model inputs | OpenCV BGR -> RGB (the prototype passed BGR to SAM2) |
 | SAM2.1 input | tracker | 1024x1024 (stretched), ImageNet mean/std |
 | Grounding DINO input | re-acquisition search | short side 800, long side <= 1333, ImageNet mean/std |
 | Identity crop | verification | box + 12% padding -> SigLIP 2 224x224, mean/std 0.5 |
@@ -200,7 +200,7 @@ Success, precision and normalised-precision plots; long-term Pr-Re curves with i
 attribute; reliability diagrams; risk-coverage curves; CD diagrams (main and ablations); ablation
 forest plot with 95% CIs; sensitivity curves; identity-head training curves; same-instance vs
 look-alike similarity histograms and ROC (raw SigLIP 2 vs head); fusion ROC (appearance-only vs
-Model 5 heuristic vs learned); logistic coefficients (cue importance); Grad-CAM panels (anchor, same
+rule-based vs learned); logistic coefficients (cue importance); Grad-CAM panels (anchor, same
 target, look-alike; raw vs head).
 
 ## 8. Compute planning
@@ -226,8 +226,10 @@ with the Colab notebook. The `full` ablation has the settings of `target_locker`
   the code is correct, not how well the method performs. Real results come only from the benchmark runs.
 * Motion is modelled in image coordinates (camera translation compensated, no rotation or zoom).
 * Physically identical objects cannot always be told apart; the design abstains instead of guessing.
-* External SAM2-based trackers (SAMURAI, DAM4SAM, ...) are compared by importing their published raw
-  results (`--group external`), so they are evaluated with exactly the same metrics and tests.
+* SAMURAI-T and DAM4SAM-T are run by `scripts/run_external.py` with their published code (fixed commits), the same
+  SAM 2.1-Tiny weights, videos, start boxes and metrics. The changes needed to run them are listed in
+  `target_locker/external.py`; none alters the method. Hole filling is off for all methods. Raw results of other
+  trackers can still be imported (`run_experiments.py --group external`).
 
 ## Acknowledgements
 

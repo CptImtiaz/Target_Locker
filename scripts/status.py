@@ -40,6 +40,7 @@ def main():
     status = {"training": {k: (art / v).exists() for k, v in TRAIN_FILES.items()}, "runs": {}, "left": []}
     for ds in DATASETS:
         for group, names, sub, prefix in (("main", list(exp["main"]), 1, ""),
+                                          ("external", exp["external"], 1, "external_"),
                                           ("ablation_core", exp["ablation_core"], args.ablation_subsample, "abl__")):
             want = expected_videos(ds, root / ds, args.protocol, sub)
             if want is None:

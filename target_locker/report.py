@@ -21,14 +21,25 @@ PER_SEQ_KEYS = {  # per-sequence scores used for paired tests: key -> higher_is_
     "auc": True, "precision": True, "norm_precision": True, "lt_f_seq": True, "coverage": True,
     "confident_wrong_runs_per_1k": False, "absent_fp_rate": False,
 }
-MAIN_ORDER = ["sam2_only", "target_locker"]
-DISPLAY = {"sam2_only": "SAM2.1-T", "target_locker": "Target Locker (ours)"}
+MAIN_ORDER = ["sam2_only", "external_samurai_t", "external_dam4sam_t", "target_locker"]
+DISPLAY = {"sam2_only": "SAM2.1-T", "external_samurai_t": "SAMURAI-T", "external_dam4sam_t": "DAM4SAM-T",
+           "target_locker": "Target Locker (ours)"}
 
 
 def display(name):
-    if name.startswith("external_"):
-        return name[len("external_"):]
-    return DISPLAY.get(name, name)
+    return DISPLAY.get(name, name[len("external_"):] if name.startswith("external_") else name)
+
+
+def comparable(evals: dict) -> tuple[list, list]:
+    """Methods for the main tables, and external trackers that are not finished yet.
+
+    The tables use the videos that all methods have, so a tracker that is still running would shrink them."""
+    ours = [m for m in ("sam2_only", "target_locker") if m in evals]
+    others = [m for m in evals if m.startswith("external_")]
+    need = set.intersection(*[set(evals[m]) for m in ours]) if ours else set()
+    waiting = sorted(m for m in others if not need <= set(evals[m]))
+    main = [m for m in MAIN_ORDER if m in evals and m not in waiting]
+    return main + sorted(m for m in others if m not in main and m not in waiting), waiting
 
 
 # --------------------------------------------------------------- ground truth
@@ -153,11 +164,13 @@ def make_report(results_root, gts: dict[str, dict], out_dir, artifacts=None, par
         runs = sorted(p.name for p in ddir.iterdir() if p.is_dir())
         evals = {r: evaluate_run(ddir / r, gt, params) for r in runs}
         evals = {r: e for r, e in evals.items() if e}
-        main = [m for m in MAIN_ORDER if m in evals] + sorted(r for r in evals if r.startswith("external_"))
+        main, waiting = comparable(evals)
         ablation = [r for r in evals if r.startswith("abl__")]
         sens = [r for r in evals if r.startswith("sens__")]
         summary_md.append(f"\n## {dataset}\n")
         log(f"{dataset}: runs {runs}")
+        if waiting:
+            summary_md.append("Not finished yet, so not in the tables: " + ", ".join(display(m) for m in waiting) + "\n")
 
         # ---------------- main comparison (common sequences only)
         if main:
@@ -404,7 +417,7 @@ def training_report(art: Path, tdir: Path, fdir: Path) -> list[str]:
     p = art / "fusion_report.json"
     if p.exists():
         rep = json.loads(p.read_text())
-        rows = [{"scorer": k, **{m: v for m, v in r.items() if m in ("auroc", "average_precision", "ece", "brier", "temperature")}}
+        rows = [{"scorer": "heuristic" if k.startswith("heuristic") else k, **{m: v for m, v in r.items() if m in ("auroc", "average_precision", "ece", "brier", "temperature")}}
                 for k, r in rep["results"].items()]
         md += ["\n### Candidate scoring (validation re-acquisition rounds)\n",
                write_table(rows, [("scorer", "Scorer", None, False), ("auroc", "AUROC", True, False),
@@ -417,7 +430,7 @@ def training_report(art: Path, tdir: Path, fdir: Path) -> list[str]:
             d = np.load(v)
             from .metrics import auroc, roc_curve
             curves = {}
-            for lab, key in (("appearance only", "appearance"), ("Model 5 heuristic", "heuristic"), ("learned fusion", "learned")):
+            for lab, key in (("appearance only", "appearance"), ("rule-based fusion", "heuristic"), ("learned fusion", "learned")):
                 fpr, tpr, _ = roc_curve(d[key], d["y"])
                 curves[lab] = (fpr, tpr, auroc(d[key], d["y"]))
             plots.roc_plot(curves, fdir, "fusion_roc", title="Is this candidate the target?")

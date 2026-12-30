@@ -17,6 +17,9 @@ main:
   # Proposed: trained identity head + learned, calibrated fusion
   target_locker: *trained
 
+# Published trackers run with their own code and the same SAM 2.1-Tiny weights (scripts/run_external.py).
+external: [samurai_t, dam4sam_t]
+
 ablation:
   # all relative to target_locker (each variant removes exactly one component)
   full: *trained

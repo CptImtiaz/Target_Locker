@@ -16,3 +16,4 @@ safetensors
 sentencepiece
 accelerate
 pytest
+loguru

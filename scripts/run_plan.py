@@ -1,9 +1,9 @@
-"""Main comparison, then the core ablations, on all GPUs of this machine.
+"""SAM 2.1-T and Target Locker, then SAMURAI-T and DAM4SAM-T, then the core ablations, on all GPUs of this machine.
 
     python scripts/run_plan.py --artifacts A --results R --data-root D --log-dir L --deadline 1798600861
 
-Each GPU takes its own share of the videos (--shard i/N) through all datasets of a group. The ablations start only
-when every GPU has finished the main comparison, because they reuse its target_locker results.
+Each GPU takes its own share of the videos (--shard i/N) through all datasets of a group. The next group starts
+only when every GPU has finished the one before; the ablations reuse the target_locker results.
 Finished videos are skipped. Exit code 1 if any part failed.
 """
 import argparse
@@ -15,6 +15,10 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+from target_locker.experiments import load_experiments  # noqa: E402
+
 DATASETS = ("uav20l", "lasot_ext", "lasot")                          # small ones first
 
 
@@ -30,6 +34,7 @@ def main():
     ap.add_argument("--deadline", type=float, default=None, help="UNIX time after which no new video starts")
     ap.add_argument("--report-every", type=float, default=300, help="seconds between progress lines")
     ap.add_argument("--runner", default=str(REPO / "scripts" / "run_experiments.py"), help=argparse.SUPPRESS)
+    ap.add_argument("--external-runner", default=str(REPO / "scripts" / "run_external.py"), help=argparse.SUPPRESS)
     args = ap.parse_args()
     n = args.gpus
     if n is None:
@@ -47,9 +52,11 @@ def main():
         for ds in DATASETS:
             if stopping.is_set() or late():
                 return
-            cmd = [sys.executable, args.runner, "--dataset", ds, "--data-root", f"{args.data_root}/{ds}",
-                   "--group", group, "--protocol", args.protocol, "--subsample", str(sub),
-                   "--artifacts", args.artifacts, "--results", args.results, "--shard", f"{gpu}/{n}"]
+            external = group.startswith("external_")
+            cmd = [sys.executable, args.external_runner if external else args.runner, "--dataset", ds,
+                   "--data-root", f"{args.data_root}/{ds}", "--protocol", args.protocol, "--subsample", str(sub),
+                   "--results", args.results, "--shard", f"{gpu}/{n}"]
+            cmd += ["--tracker", group[len("external_"):]] if external else ["--group", group, "--artifacts", args.artifacts]
             if args.deadline is not None:
                 cmd += ["--deadline", f"{args.deadline:.0f}"]
             with open(logs / f"gpu{gpu}.log", "a") as log:
@@ -67,9 +74,12 @@ def main():
             print(f"   GPU {g}: {lines[-1][:150] if lines else 'loading the models'}", flush=True)
 
     try:
-        for group, sub in (("main", 1), ("ablation_core", args.ablation_subsample)):
+        others = [(f"external_{t}", 1) for t in load_experiments()["external"]]
+        for group, sub in [("main", 1), *others, ("ablation_core", args.ablation_subsample)]:
             if late():
                 break
+            if (group, sub) in others[:1]:              # once, before both GPUs need the code
+                subprocess.run([sys.executable, args.external_runner, "--download"])
             threads = [threading.Thread(target=worker, args=(g, group, sub), daemon=True) for g in range(n)]
             for t in threads:
                 t.start()
@@ -79,7 +89,7 @@ def main():
                 if time.time() - shown > args.report_every:
                     shown = time.time()
                     progress()
-            if failed:
+            if failed and group == "main":             # a failed published tracker does not stop the ablations
                 break
     except KeyboardInterrupt:
         stopping.set()

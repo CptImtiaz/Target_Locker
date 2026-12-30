@@ -211,15 +211,18 @@ class TestDriveSync(unittest.TestCase):
 RUNNER = '''
 import json, sys
 from pathlib import Path
+if sys.argv[1] == "--download": sys.exit(0)
 a = dict(zip(sys.argv[1::2], sys.argv[2::2])); i, n = map(int, a["--shard"].split("/"))
+a.setdefault("--group", "external_" + a.get("--tracker", ""))
 if a["--dataset"] == "bad": sys.exit(5)
 main = Path(a["--results"])/a["--dataset"]/"target_locker"
-if a["--group"] == "ablation_core": assert len(list(main.glob("*_meta.json"))) == 4, "main not finished"
+if a["--group"] != "main": assert len(list(main.glob("*_meta.json"))) == 4, "main not finished"
 import os; assert os.environ["CUDA_VISIBLE_DEVICES"] == str(i)
-out = Path(a["--results"])/a["--dataset"]/("target_locker" if a["--group"] == "main" else "abl__full"); out.mkdir(parents=True, exist_ok=True)
+out = Path(a["--results"])/a["--dataset"]/{"main": "target_locker", "ablation_core": "abl__full"}.get(a["--group"], a["--group"]); out.mkdir(parents=True, exist_ok=True)
 import time; time.sleep(0.3 * i)
 for v in range(4)[i::n]: (out/f"v-{v}_meta.json").write_text("{}")
 print("=== done")
+if (Path(a["--results"])/"fail_external").exists() and a["--group"] == "external_samurai_t": print("tracker broke"); sys.exit(1)
 if (Path(a["--results"])/"fail").exists() and i == 1: print("the reason"); sys.exit(5)
 '''
 
@@ -234,17 +237,22 @@ class TestPlanRunner(unittest.TestCase):
                 prepare(tmp)
             r = subprocess.run([sys.executable, str(REPO / "scripts" / "run_plan.py"), "--artifacts", "a", "--results",
                                 str(tmp / "res"), "--data-root", "d", "--log-dir", str(tmp / "logs"), "--gpus", "2",
-                                "--runner", str(tmp / "runner.py"), *extra], capture_output=True, text=True)
+                                "--runner", str(tmp / "runner.py"), "--external-runner", str(tmp / "runner.py"), *extra], capture_output=True, text=True)
             return r, len(list((tmp / "res").rglob("*_meta.json")))
 
     def test_both_gpus_share_the_work_and_ablations_wait_for_main(self):
         r, n = self.run_plan()
-        self.assertEqual((r.returncode, n), (0, 24), r.stdout + r.stderr)
+        self.assertEqual((r.returncode, n), (0, 48), r.stdout + r.stderr)
 
     def test_failure_is_shown_and_stops_before_the_ablations(self):
         r, n = self.run_plan(prepare=lambda t: (t / "res" / "fail").touch())
         self.assertEqual((r.returncode, n), (1, 12))
         self.assertIn("the reason", r.stdout)
+
+    def test_a_failed_published_tracker_does_not_stop_the_ablations(self):
+        r, n = self.run_plan(prepare=lambda t: (t / "res" / "fail_external").touch())
+        self.assertEqual((r.returncode, n), (1, 48), r.stdout + r.stderr)
+        self.assertIn("FAILED: GPU 0, external_samurai_t", r.stdout)
 
     def test_deadline_starts_nothing(self):
         r, n = self.run_plan("--deadline", "1")
