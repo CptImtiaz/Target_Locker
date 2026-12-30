@@ -20,6 +20,9 @@ from sam2.utils.misc import get_sdpa_settings
 
 warnings.simplefilter(action="ignore", category=FutureWarning)
 OLD_GPU, USE_FLASH_ATTN, MATH_KERNEL_ON = get_sdpa_settings()
+# GPUs without Flash attention (such as the T4) still support the memory-efficient kernel, which is much
+# faster than the math kernel for the large memory attention
+MEM_EFFICIENT_ON = OLD_GPU or not USE_FLASH_ATTN
 
 
 class TwoWayTransformer(nn.Module):
@@ -250,7 +253,7 @@ class Attention(nn.Module):
             enable_flash=USE_FLASH_ATTN,
             # if Flash attention kernel is off, then math kernel needs to be enabled
             enable_math=(OLD_GPU and dropout_p > 0.0) or MATH_KERNEL_ON,
-            enable_mem_efficient=OLD_GPU,
+            enable_mem_efficient=MEM_EFFICIENT_ON,
         ):
             out = F.scaled_dot_product_attention(q, k, v, dropout_p=dropout_p)
 
@@ -317,7 +320,7 @@ class RoPEAttention(Attention):
             enable_flash=USE_FLASH_ATTN,
             # if Flash attention kernel is off, then math kernel needs to be enabled
             enable_math=(OLD_GPU and dropout_p > 0.0) or MATH_KERNEL_ON,
-            enable_mem_efficient=OLD_GPU,
+            enable_mem_efficient=MEM_EFFICIENT_ON,
         ):
             out = F.scaled_dot_product_attention(q, k, v, dropout_p=dropout_p)
 
