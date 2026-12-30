@@ -45,6 +45,7 @@ scripts/                  prepare_data, dataset_stats, train, run_experiments, m
                           parallel (one shard per GPU), status (what is left)
 notebooks/                Target_Locker_Experiments.ipynb (Colab, full test sets),
                           Colab_Target_Locker.ipynb (budget plan on one Colab GPU, re-run per session),
+                          Kaggle_Target_Locker.ipynb (the same tests on Kaggle T4 x2, results on Google Drive),
                           App_Interface.ipynb (demo)
 app/app_interface.py      Colab click-to-track app
 third_party/sam2_streaming  SAM2 real-time camera predictor (Apache-2.0)
@@ -214,6 +215,10 @@ then runs the 4 main methods on LaSOT mini (70) + LaSOT_ext mini (15) + UAV20L (
 every 2nd of those videos, then the report. Results are kept on Google Drive, and each session continues where
 the last one stopped. `scripts/status.py` lists what is left. On a machine with several GPUs,
 `scripts/parallel.py` gives each one its share of the videos (`--shard i/n`).
+
+**Two GPUs on Kaggle.** `notebooks/Kaggle_Target_Locker.ipynb` continues the same tests on Kaggle's GPU T4 x2 with the
+results on the same Google Drive folder (`target_locker/drive_sync.py`, `scripts/run_plan.py`). Do not run it together
+with the Colab notebook. The `full` ablation has the settings of `target_locker`, so its finished results are reused.
 
 ## 9. Honest notes
 
