@@ -24,6 +24,29 @@ from .config import Config
 from .geometry import xywh_to_xyxy, xyxy_to_xywh
 
 
+# Raise this when the tracking method changes, so that older Target Locker results are run again.
+# 1: first version; 2: a loss needs two signs (tracker._step_locked).
+METHOD_VERSION = 2
+
+
+def drop_outdated(runs_dir: Path) -> int:
+    """Delete local results of an older method version, so they are run again. Returns the number of videos.
+
+    SAM2-only and the published trackers do not use the changed code and are kept."""
+    n = 0
+    for meta in sorted(Path(runs_dir).glob("*/*/*_meta.json")):
+        variant = meta.parent.name
+        if variant == "sam2_only" or variant.startswith("external_"):
+            continue
+        if json.loads(meta.read_text()).get("method", 1) < METHOD_VERSION:
+            video = meta.name[:-len("_meta.json")]
+            meta.unlink()                                       # the finished marker goes first
+            for end in (".txt", "_conf.txt", "_identity.txt", "_state.txt", "_search.jsonl.gz"):
+                (meta.parent / f"{video}{end}").unlink(missing_ok=True)
+            n += 1
+    return n
+
+
 def config_hash(cfg: Config) -> str:
     return hashlib.sha1(json.dumps(cfg.to_dict(), sort_keys=True, default=str).encode()).hexdigest()[:10]
 
@@ -90,7 +113,7 @@ def run_sequence(tracker, seq, out_dir: Path, max_side=960, max_frames=None, ove
             fh.write(json.dumps(s) + "\n")
     meta = {"sequence": seq.name, "category": seq.category, "frames": n, "seconds": round(t_total, 3),
             "fps": round(n / max(t_total, 1e-9), 3), "scale": scale,
-            "summary": tracker.summary(), "config_hash": config_hash(tracker.cfg)}
+            "summary": tracker.summary(), "config_hash": config_hash(tracker.cfg), "method": METHOD_VERSION}
     if timer is not None:
         after = _timer_snapshot(timer)
         meta["timer"] = {k: {"seconds": round(after[k][0] - before.get(k, (0, 0))[0], 4),

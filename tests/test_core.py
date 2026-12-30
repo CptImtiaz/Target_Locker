@@ -166,5 +166,92 @@ class TestTracker(unittest.TestCase):
         self.assertEqual(len(res), 120)
 
 
+class SwitchedSegmenter(FakeSegmenter):
+    """FakeSegmenter whose tracked mask is replaced on chosen frames: 'odd' (thin bar), 'empty', 'lookalike'."""
+
+    def __init__(self, world, change):
+        super().__init__(world)
+        self.change = change
+
+    def track(self, frame):
+        mask, q = super().track(frame)
+        kind = self.change.get(self.i) if self.obj is not None else None
+        if kind == "empty":
+            mask = np.zeros_like(mask)
+        elif kind == "lookalike":
+            mask = self._mask("lookalike", self.i)
+        elif kind in ("odd", "odd_background"):
+            x1, y1, x2, y2 = map(int, self.world.box("target", self.i))
+            mask = np.zeros_like(mask)
+            if kind == "odd":
+                mask[y1:y2, x1:x1 + 8] = True             # right object, very different shape
+            else:
+                mask[200:204, 10:200] = True              # background strip
+        return mask, q
+
+
+class TestLossNeedsTwoSigns(unittest.TestCase):
+    def _run(self, change, overrides=None):
+        w = World(occlude=None)
+        seg, det = SwitchedSegmenter(w, change), FakeDetector(w)
+        tl = TargetLocker(Config().apply(STRICT).apply(overrides or {}), seg, FakeEmbedder(), det, fps=30)
+        return w, tl, run_world(tl, w, seg, det)
+
+    def test_odd_shape_with_good_identity_keeps_the_track(self):
+        _, tl, res = self._run({i: "odd" for i in range(21, 60)})
+        self.assertGreater(tl.stats["geometry_rejections"], 0)
+        self.assertEqual(tl.stats["loss_events"], 0)
+        self.assertTrue(all(r.bbox is not None for r in res))
+
+    def test_odd_shape_with_low_identity_is_a_loss_at_once(self):
+        _, tl, res = self._run({i: "odd_background" for i in range(21, 60)})
+        self.assertEqual(next(e["frame"] for e in tl.events if e["event"] == "lost"), 21)
+
+    def test_short_empty_mask_is_not_a_loss_but_a_long_one_is(self):
+        _, tl, res = self._run({21: "empty", 22: "empty"})
+        self.assertEqual(tl.stats["loss_events"], 0)
+        self.assertIsNone(res[21].bbox)
+        self.assertIsNotNone(res[23].bbox)
+        _, tl, _ = self._run({i: "empty" for i in range(21, 40)})
+        self.assertEqual(next(e["frame"] for e in tl.events if e["event"] == "lost"), 23)
+
+    def test_low_identity_alone_needs_repeated_checks(self):
+        _, tl, _ = self._run({24: "lookalike"})
+        self.assertEqual((tl.stats["identity_rejections"], tl.stats["loss_events"]), (1, 0))
+        n = len(tl.memory.positions)
+        _, tl, _ = self._run({i: "lookalike" for i in range(24, 60)}, {"memory": {"trusted_update_only": False}})
+        lost = next(e["frame"] for e in tl.events if e["event"] == "lost")
+        self.assertEqual(lost, 32)                                # checks at 24, 28, 32
+        self.assertFalse([p for p in tl.memory.positions if 24 <= p[0] < 32])
+        self.assertGreater(n, 0)
+
+    def test_failed_reinit_without_identity_evidence_is_not_a_distractor(self):
+        w = World()
+        seg, det = FakeSegmenter(w), FakeDetector(w)
+        tl = TargetLocker(Config().apply(STRICT), seg, FakeEmbedder(), det, fps=30)
+        tl._valid_mask = lambda mask, prev, init, f=tl._valid_mask: f(mask, prev, init) and tl.state == "LOCKED"
+        run_world(tl, w, seg, det)
+        self.assertGreater(tl.stats["rejected_reacquisitions"], 0)
+        self.assertEqual(tl.distractors.summary()["stored"], 0)
+
+
+class TestOutdatedResults(unittest.TestCase):
+    def test_only_old_target_locker_results_are_dropped(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from target_locker.runner import METHOD_VERSION, drop_outdated
+        with tempfile.TemporaryDirectory() as tmp:
+            for variant, method in (("sam2_only", None), ("external_samurai_t", None), ("target_locker", None),
+                                    ("abl__full", METHOD_VERSION)):
+                d = Path(tmp) / "uav20l" / variant
+                d.mkdir(parents=True)
+                (d / "a.txt").write_text("1,2,3,4")
+                (d / "a_meta.json").write_text(json.dumps({} if method is None else {"method": method}))
+            self.assertEqual(drop_outdated(tmp), 1)
+            left = {p.parent.name for p in Path(tmp).glob("*/*/a*")}
+            self.assertEqual(left, {"sam2_only", "external_samurai_t", "abl__full"})
+
+
 if __name__ == "__main__":
     unittest.main()

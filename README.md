@@ -67,6 +67,7 @@ Every value that used to be hard-coded (more than 40 thresholds and weights) is 
 | 6 | **SAM2 received OpenCV BGR frames** (it expects RGB) | frames converted to RGB |
 | 7 | SAM2 rebuilt and checkpoint re-read at every re-initialisation attempt | network built once, state reset |
 | 8 | `rerank()` unused, wrong label, fusion decisions not logged | removed / corrected; every search round is logged with all features |
+| 9 | One failed mask-shape check stopped SAM2, and a rejected re-initialisation stored the true target as a distractor | a loss needs two signs (odd shape and low identity, or 3 low identity checks / empty masks in a row); only a failed identity check creates a distractor |
 
 Bugs 1-4 were confirmed by running the original code before the rewrite.
 

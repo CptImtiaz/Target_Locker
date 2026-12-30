@@ -83,6 +83,7 @@ class TargetLocker:
         self.initial_area = 1
         self.last_identity = None
         self.lost_at = None
+        self.low_checks = self.empty_masks = 0
         self.stats = dict(loss_events=0, search_rounds=0, abstentions=0, confirmed_reacquisitions=0,
                           rejected_reacquisitions=0, geometry_rejections=0, identity_rejections=0,
                           identity_checks=0, locked_frames=0)
@@ -161,29 +162,38 @@ class TargetLocker:
 
     # --------------------------------------------------------------- LOCKED
     def _step_locked(self, frame) -> FrameResult:
+        """One sign alone never ends a track: an odd mask shape only triggers an identity check.
+
+        Lost = odd shape AND low identity, or ``loss_patience`` low identity checks in a row,
+        or ``loss_patience`` empty masks in a row. SAM2 keeps running until then.
+        """
         cfg, lt = self.cfg, self.cfg.local
         mask, quality = self.seg.track(frame)
-        box = None
-        if lt.use_geometry_validator:
-            if self._geometry_ok(mask, self.last_geometry) and self._valid_mask(mask, self.previous_area, self.initial_area):
-                box = bbox_from_mask(mask)
-        else:                                                   # raw SAM2 output (baseline / ablation)
-            box = bbox_from_mask(mask)
+        box = bbox_from_mask(mask)
+        odd_shape = box is not None and lt.use_geometry_validator and not (
+            self._geometry_ok(mask, self.last_geometry)
+            and self._valid_mask(mask, self.previous_area, self.initial_area))
+        self.empty_masks = self.empty_masks + 1 if box is None else 0
         identity = emb = None
-        if box is not None and lt.use_verification and self.index % max(1, lt.verify_every) == 0:
+        lost = self.empty_masks >= lt.loss_patience
+        if box is not None and lt.use_verification and (odd_shape or self.index % max(1, lt.verify_every) == 0):
             scores, embs = self.identity.score(frame, [box])
             identity, emb = float(scores[0]), embs[0]
             self.stats["identity_checks"] += 1
-            if identity < lt.loss_threshold:
-                self.stats["identity_rejections"] += 1
-                box = None
-        if box is None:
+            low = identity < lt.loss_threshold
+            self.stats["identity_rejections"] += int(low)
+            self.low_checks = self.low_checks + 1 if low else 0
+            lost = low and (odd_shape or self.low_checks >= lt.loss_patience)
+        if box is None or lost:
+            if not lost:                                        # empty mask: give SAM2 a moment to recover
+                return FrameResult(self.index, "LOCKED", None, 0.0, identity, quality)
             if not cfg.search.use_reacquisition:
                 # Ablation / SAM2 baseline: keep SAM2 running, only suppress this frame's output.
                 return FrameResult(self.index, "LOCKED", None, 0.0, identity, quality)
             self.state = "SEARCHING"
             self.stats["loss_events"] += 1
             self.lost_at = self.index
+            self.low_checks = self.empty_masks = 0
             self.gate.reset()
             self.seg.stop()
             self._event("lost", identity=identity)
@@ -192,9 +202,10 @@ class TargetLocker:
         self.last_geometry = geometry(mask)
         if identity is not None:
             self.last_identity = identity
-            self.identity.update_trusted(emb, identity)
-            self.memory.observe(frame, self.index, box, self.previous_area, identity, self.camera.offset,
-                                force=not cfg.memory.trusted_update_only, trust_threshold=lt.trust_threshold)
+            if identity >= lt.loss_threshold:                   # a doubtful frame never enters the memory
+                self.identity.update_trusted(emb, identity)
+                self.memory.observe(frame, self.index, box, self.previous_area, identity, self.camera.offset,
+                                    force=not cfg.memory.trusted_update_only, trust_threshold=lt.trust_threshold)
         self.stats["locked_frames"] += 1
         return FrameResult(self.index, "LOCKED", box, self._confidence(quality), identity, quality,
                            mask if self.keep_masks else None)
@@ -245,8 +256,9 @@ class TargetLocker:
         cfg, lt = self.cfg, self.cfg.local
         mask, quality = self.seg.start(frame, bbox=found.bbox)
         new_box = bbox_from_mask(mask)
-        ok = (new_box is not None and self._geometry_ok(mask)
-              and self._valid_mask(mask, None, self.initial_area)
+        # the shape may have changed since frame 0, so an odd shape is counted but identity decides
+        self._geometry_ok(mask)
+        ok = (new_box is not None and self._valid_mask(mask, None, self.initial_area)
               and iou_xyxy(new_box, found.bbox) >= cfg.search.reinit_min_overlap)
         identity = None
         emb = None
@@ -257,7 +269,8 @@ class TargetLocker:
         found_emb = embs[0] if ranked and ranked[0] is found else None   # the gate returns this round's top
         if not ok:
             self.stats["rejected_reacquisitions"] += 1
-            if cfg.fusion.use_distractor_memory and found_emb is not None:
+            # only a failed identity check shows that this was another object
+            if cfg.fusion.use_distractor_memory and found_emb is not None and identity is not None:
                 self.distractors.add(found_emb, "failed_reinit")
             self.seg.stop()
             self.gate.reset()

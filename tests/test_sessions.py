@@ -99,6 +99,7 @@ class TestLauncherAndStatus(unittest.TestCase):
             root = tmp / "data" / "lasot"
             for k in range(2):
                 write_world_sequence(World(n=10, seed=k, sid=k + 1), root / "box", f"box-{k + 1}")
+            (root / "testing_set.txt").write_text("box-1\nbox-2\n")      # no download
             run = tmp / "work" / "results" / "runs" / "lasot" / "target_locker"
             run.mkdir(parents=True)
             (run / "box-1_meta.json").write_text("{}")

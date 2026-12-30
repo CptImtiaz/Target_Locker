@@ -18,6 +18,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from target_locker.experiments import load_experiments  # noqa: E402
+from target_locker.runner import drop_outdated  # noqa: E402
 
 DATASETS = ("uav20l", "lasot_ext", "lasot")                          # small ones first
 
@@ -42,6 +43,9 @@ def main():
         n = max(1, torch.cuda.device_count())
     logs = Path(args.log_dir)
     logs.mkdir(parents=True, exist_ok=True)
+    old = drop_outdated(args.results)
+    if old:
+        print(f"{old} results of an older Target Locker version will be run again", flush=True)
     procs, failed, stopping = {}, [], threading.Event()
 
     def late():

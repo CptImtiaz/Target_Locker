@@ -28,7 +28,8 @@ class ModelPaths:
 @dataclass
 class LocalTracking:
     verify_every: int = 4                 # SigLIP identity check period while LOCKED (frames)
-    loss_threshold: float = 0.68          # identity below this => target lost
+    loss_threshold: float = 0.68          # identity below this => evidence that the target is lost
+    loss_patience: int = 3                # consecutive low identity checks (or empty masks) before declaring a loss
     trust_threshold: float = 0.82         # identity at or above this => frame trusted for memory
     gallery_size: int = 5
     anchor_weight: float = 0.8            # s = a*cos(anchor) + (1-a)*max cos(gallery)
