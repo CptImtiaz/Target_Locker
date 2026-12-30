@@ -3,7 +3,7 @@
 Filled from (a) candidates whose SAM2 re-initialisation failed verification and
 (b) optionally the strong runner-up candidates seen in the same frame as a
 confirmed re-acquisition (they co-exist with the target, so they are other
-instances). In Model 5 the penalty was computed and then discarded by the
+instances). In the first prototype the penalty was computed and then discarded by the
 fusion step; here the per-candidate similarity is a fusion input, a learned-
 fusion feature and an explicit abstention rule.
 """

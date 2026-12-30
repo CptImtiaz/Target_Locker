@@ -202,7 +202,7 @@ def preprocessing_figure(seq, out_dir, name, frame_index=None, max_side=960, pad
     panels = [
         (draw(raw, box, thick=max(2, int(3 / max(s, 0.3)))), f"1  Original frame #{f + 1}\n{W}x{H}, decoded as BGR\ngreen = ground-truth box", True),
         (draw(small, sbox), f"2  Resize: long side <= {max_side}\nscale {s:.3f} -> {small.shape[1]}x{small.shape[0]}\n(outputs scaled back for scoring)", True),
-        (small, "3  BGR shown as RGB = what Model 5\nfed SAM2 (bug, colours swapped)\nfixed: now converted to RGB", False),
+        (small, "3  BGR shown as RGB = what the prototype\nfed SAM2 (bug, colours swapped)\nfixed: now converted to RGB", False),
         ((sam * 255).astype(np.uint8), f"4  SAM2.1 input: {SAM2_SIZE}x{SAM2_SIZE}\n(stretched, not aspect-preserving)\n"
                                          f"ImageNet norm -> range [{_norm_range(sam, SAM2_MEAN, SAM2_STD)[0]:.1f}, {_norm_range(sam, SAM2_MEAN, SAM2_STD)[1]:.1f}]", False),
         (dino, f"5  Grounding DINO input\nshort side {DINO_SHORT}, long <= {DINO_LONG}\n-> {dino.shape[1]}x{dino.shape[0]}, ImageNet norm", False),

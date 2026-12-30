@@ -1,4 +1,4 @@
-"""Target Locker (Model 5) tracker: LOCKED -> SEARCHING -> REACQUIRED state machine.
+"""Target Locker tracker: LOCKED -> SEARCHING -> REACQUIRED state machine.
 
 Frame-by-frame API so the same code serves the Colab app, the benchmark runner
 and the training-data collectors:

@@ -6,9 +6,9 @@ Each backend has a tiny interface so the tracker can be tested with fakes:
     embedder.embed(list_of_bgr_crops) -> (n, d) array;  embedder.embed_text(list_of_str)
     detector.detect(frame_bgr, prompt) -> list[((x1, y1, x2, y2), score)]
 
-Fixes over Model 5: SAM2 now receives RGB frames (Model 5 passed OpenCV BGR),
+Fixes over the first prototype: SAM2 now receives RGB frames (it passed OpenCV BGR),
 the SAM2 network is built once and its state is reset for re-initialisation
-(Model 5 rebuilt it and re-read the checkpoint at every attempt), and each call
+(it was rebuilt and the checkpoint re-read at every attempt), and each call
 is timed for the complexity analysis.
 """
 from __future__ import annotations

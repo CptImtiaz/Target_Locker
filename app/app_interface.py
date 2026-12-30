@@ -69,7 +69,7 @@ display(Javascript(r"""
   <div class="shell">
     <div class="head">
       <div>
-        <div class="kicker">TARGET LOCKER (MODEL 5) // SAM2.1 + GROUNDING DINO + SIGLIP 2 + UNIVERSAL MEMORY</div>
+        <div class="kicker">TARGET LOCKER // SAM2.1 + GROUNDING DINO + SIGLIP 2 + UNIVERSAL MEMORY</div>
         <div class="title">RGB TARGET LOCK // VLM REACQUISITION</div>
         <div class="sub">RGB → SAM2 tracking → Grounding DINO global search → SigLIP 2 identity check → confirmed re-lock.</div>
       </div>
@@ -375,7 +375,7 @@ else:
       return true;
     })()""")
 
-print("✅ Target Locker (Model 5) complete")
+print("✅ Target Locker complete")
 print("Tracked output:", final_video)
 print("Diagnostics JSON:", metrics_json)
 print("Per-frame CSV:", metrics_csv)

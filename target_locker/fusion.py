@@ -1,8 +1,8 @@
 """Candidate scoring and the abstention decision.
 
 Three modes:
-* ``appearance_only`` - Model 4 behaviour (rank by SigLIP similarity only);
-* ``heuristic``      - Model 5 reliability-weighted fusion (bugs fixed);
+* ``appearance_only`` - rank by SigLIP similarity only;
+* ``heuristic``      - training-free reliability-weighted fusion;
 * ``learned``        - FusionModel gives a calibrated p(candidate is the target).
 """
 from __future__ import annotations

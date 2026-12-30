@@ -47,7 +47,7 @@ def render(frame, result, candidates=None):
 def track_with_reacquisition(frames_dir, target_point, fps, output_path, metrics_json, metrics_csv,
                              sam_workdir=None, checkpoint=None, target_description="", max_side=960,
                              progress=None, config: Config | None = None, artifacts=None):
-    """Same signature as the Model 4/5 app entry point. Uses trained artifacts when available
+    """Entry point of the app. Uses trained artifacts when available
     (``artifacts`` or the TL_ARTIFACTS environment variable)."""
     from .experiments import REPO, base_config, build_config, make_tracker_factory
 
@@ -102,7 +102,7 @@ def track_with_reacquisition(frames_dir, target_point, fps, output_path, metrics
     else:
         shutil.move(str(raw), str(out_path))
     s = tracker.summary()
-    summary = {"model": "Target Locker (Model 5): SAM2.1 + Grounding DINO + SigLIP 2 + universal memory",
+    summary = {"model": "Target Locker: SAM2.1 + Grounding DINO + SigLIP 2 + universal memory",
                "mode": cfg.fusion.mode, "target_label": s["stats"].get("target_label"),
                "total_frames": len(rows), "loss_events": s["stats"]["loss_events"],
                "global_search_frames": sum(1 for r in rows if r["state"] == "SEARCHING"),

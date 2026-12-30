@@ -1,6 +1,6 @@
 """Global camera translation by phase correlation.
 
-Model 5 used the phase-correlation *peak response* as if it measured camera
+The first prototype used the phase-correlation *peak response* as if it measured camera
 movement; it does not (a static and a panning camera both give a sharp peak).
 Here the response is used only as the reliability of the shift estimate, and the
 shift itself is accumulated so that motion memory can work in camera-compensated

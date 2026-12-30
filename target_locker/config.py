@@ -1,6 +1,6 @@
 """Single source of truth for every tunable value in Target Locker.
 
-All thresholds that Model 5 previously hard-coded live here, so that ablations,
+All thresholds that were hard-coded in the first prototype live here, so that ablations,
 sensitivity sweeps and data-driven calibration can change them without touching
 code. Values can be overridden from YAML files or ``key.sub=value`` strings.
 """

@@ -1,6 +1,6 @@
 """Universal Target Memory: motion, geometry and colour cues built from trusted frames.
 
-Changes from Model 5:
+Changes from the first prototype:
 * motion uses a constant-velocity Kalman filter instead of the last two points;
 * positions are stored in camera-compensated coordinates (scene shift removed);
 * the geometry reference is the frozen first-frame shape plus the median of

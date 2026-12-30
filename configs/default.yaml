@@ -1,4 +1,4 @@
-# Base configuration (all values = Model 5 defaults unless noted). See target_locker/config.py.
+# Base configuration (training-free defaults). See target_locker/config.py.
 paths:
   sam2_root: third_party/sam2_streaming
   sam2_config: sam2.1/sam2.1_hiera_t.yaml

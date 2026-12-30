@@ -1,6 +1,6 @@
 """Box utilities and the mask-geometry guard against SAM2 leakage into shadows.
 
-The first-frame mask is the frozen reference (Model 5 used the oldest entry of a
+The first-frame mask is the frozen reference (the first prototype used the oldest entry of a
 sliding window, which drifted). A rejected mask is treated as 'not trusted', it
 is not re-segmented.
 """

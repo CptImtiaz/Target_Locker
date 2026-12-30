@@ -488,7 +488,7 @@ def train_fusion(rows_path, out_dir, val_fraction=0.2, seed=0, device="cpu", log
         models[kind] = m
         log(f"{kind}: val AUROC {results[kind]['auroc']:.4f} AP {results[kind]['average_precision']:.4f} "
             f"ECE {results[kind]['ece']:.4f} (T={t:.2f})")
-    results["heuristic_model5"] = _binary_report([r["heuristic_score"] for r in va], yv)
+    results["heuristic"] = _binary_report([r["heuristic_score"] for r in va], yv)
     results["appearance_only"] = _binary_report([r["app_sim"] for r in va], yv)
     best = min(("logistic", "mlp"), key=lambda k: results[k]["brier"])
     models[best].save(out_dir / f"{tag}.pt", {"val": {k: v for k, v in results[best].items() if k != "val_loss_curve"}})
