@@ -92,8 +92,7 @@ class TestPipeline(unittest.TestCase):
         variants = {
             "sam2_only": {"local": {"use_verification": False, "use_geometry_validator": False},
                           "search": {"use_reacquisition": False}},
-            "model4_appearance": {"fusion": {"mode": "appearance_only", "use_distractor_memory": False}},
-            "model5_heuristic": {},
+            "rules_only": {},                      # training-free fusion: not a main method, must stay out of the tables
             "target_locker": {"paths": {"identity_head": str(art / "identity_head.pt"),
                                         "fusion_model": str(art / "fusion.pt"),
                                         "calibration": str(art / "calibration.json")},
@@ -114,10 +113,10 @@ class TestPipeline(unittest.TestCase):
             run_dataset(make_tracker_factory(cfg, seg, emb, det), self.ds,
                         results / f"sens__decision.confirmations={v}", cfg, log=lambda *_: None)
         # external baseline import (here: copy of a run)
-        n = import_external(results / "model5_heuristic", results / "external_copy", self.names)
+        n = import_external(results / "rules_only", results / "external_copy", self.names)
         self.assertEqual(n, len(self.names))
         # resumability: second call does nothing
-        r = run_dataset(make_tracker_factory(cfg, seg, emb, det), self.ds, results / "model5_heuristic", cfg,
+        r = run_dataset(make_tracker_factory(cfg, seg, emb, det), self.ds, results / "rules_only", cfg,
                         log=lambda *_: None)
         self.assertEqual(r["done"], len(self.names))
 
@@ -138,20 +137,25 @@ class TestPipeline(unittest.TestCase):
         summary = (out_dir / "summary.md").read_text()
         self.assertIn("Statistical tests", summary)
         json.loads((out_dir / "stats.json").read_text())
-        # sanity: the trained + calibrated model makes no more wrong re-acquisitions than heuristic Model 5
+        # sanity: the trained + calibrated model makes no more wrong re-acquisitions than the training-free rules
         import csv
         rows = {r["Method"]: r for r in csv.DictReader(open(out_dir / "tables" / "synthetic_main.csv"))}
         print((out_dir / "tables" / "synthetic_main.md").read_text())
-        wrr = lambda m: float(rows[m]["WRR (%)"] or 0)  # noqa: E731
-        self.assertLessEqual(wrr("Target Locker (ours)"), wrr("Model 5 (heuristic)"))
+        self.assertEqual(set(rows), {"SAM2.1-T", "Target Locker (ours)", "copy"})
+        from target_locker.report import evaluate_run
+
+        def wrong(run):
+            res = evaluate_run(results / run, gts["synthetic"]).values()
+            return sum(x["wrong_reacquisitions"] for x in res) / max(1, sum(x["n_reacquisitions"] for x in res))
+        self.assertLessEqual(wrong("target_locker"), wrong("rules_only"))
 
         # cross-dataset section: report the same runs as a second dataset
         second = self.tmp / "runs" / "synthetic_b"
-        for run in ("sam2_only", "model4_appearance", "model5_heuristic", "target_locker"):
+        for run in ("sam2_only", "target_locker"):
             shutil.copytree(results / run, second / run, ignore=shutil.ignore_patterns("_eval.pkl"))
         gts["synthetic_b"] = gts["synthetic"]
         third = self.tmp / "runs" / "synthetic_c"
-        for run in ("sam2_only", "model4_appearance", "model5_heuristic", "target_locker"):
+        for run in ("sam2_only", "target_locker"):
             shutil.copytree(results / run, third / run, ignore=shutil.ignore_patterns("_eval.pkl"))
         gts["synthetic_c"] = gts["synthetic"]
         out2 = self.tmp / "report2"

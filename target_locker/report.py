@@ -21,9 +21,8 @@ PER_SEQ_KEYS = {  # per-sequence scores used for paired tests: key -> higher_is_
     "auc": True, "precision": True, "norm_precision": True, "lt_f_seq": True, "coverage": True,
     "confident_wrong_runs_per_1k": False, "absent_fp_rate": False,
 }
-MAIN_ORDER = ["sam2_only", "model4_appearance", "model5_heuristic", "target_locker"]
-DISPLAY = {"sam2_only": "SAM2.1-T", "model4_appearance": "Model 4 (appearance)",
-           "model5_heuristic": "Model 5 (heuristic)", "target_locker": "Target Locker (ours)"}
+MAIN_ORDER = ["sam2_only", "target_locker"]
+DISPLAY = {"sam2_only": "SAM2.1-T", "target_locker": "Target Locker (ours)"}
 
 
 def display(name):

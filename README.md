@@ -136,7 +136,7 @@ many ablation and sensitivity runs; the main comparison uses the full sets.
 
 | Group | Variants |
 |---|---|
-| Main | `sam2_only` (SAM2.1-T as is), `model4_appearance` (appearance-only re-acquisition), `model5_heuristic` (training-free Model 5, fixed), `target_locker` (ours), plus any imported external tracker |
+| Main | `sam2_only` (SAM2.1-T as is), `target_locker` (ours), plus any imported external tracker |
 | Ablation (vs `full`) | no identity head; heuristic fusion; no calibration; no appearance / motion / geometry / colour cue (fusion retrained without that cue); no distractor memory; no abstention; gate k=1; gate k=3; no geometry validator; no camera compensation; memory updated from untrusted frames; no re-acquisition |
 | Sensitivity | verify period, search period, detector threshold, acceptance probability, probability margin, Kalman process noise |
 

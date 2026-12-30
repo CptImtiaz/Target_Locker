@@ -4,7 +4,7 @@
         --group main --artifacts .../artifacts --results .../results
     python scripts/run_experiments.py ... --group ablation --protocol mini
     python scripts/run_experiments.py ... --group sensitivity --protocol mini
-    python scripts/run_experiments.py ... --variants target_locker model5_heuristic
+    python scripts/run_experiments.py ... --variants target_locker sam2_only
 
 Protocols: full = every test video; mini = first test video of each category
 (70 LaSOT / 15 LaSOT_ext / all 20 UAV20L), used for the many ablation and sensitivity runs.

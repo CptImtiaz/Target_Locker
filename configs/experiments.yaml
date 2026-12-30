@@ -14,11 +14,6 @@ main:
   sam2_only:
     local: {use_verification: false, use_geometry_validator: false}
     search: {use_reacquisition: false}
-  # B1: Model 4 - appearance-only re-acquisition (SigLIP 2 ranking), geometry guard, 2-search gate
-  model4_appearance:
-    fusion: {mode: appearance_only, use_distractor_memory: false}
-  # B2: Model 5 - heuristic multi-cue fusion, training-free (all bugs fixed)
-  model5_heuristic: {}
   # Proposed: trained identity head + learned, calibrated fusion
   target_locker: *trained
 
