@@ -1,0 +1,54 @@
+SMOKE TEST OK on cuda: restart True, look back unclear, {'losses': 0, 'searches': 3, 'restarts': 0, 'undone': 0, 'rejected': 0, 'looks_back': 1, 'back_same': 0, 'back_other': 0, 'switched_back': 1, 'gated': 9, 'jumps_checked': 0, 'crop_found': 0, 'boxes_refined': 6}
+700 videos to train on, 78 held out, 2.5 M weights to train
+step 1, 0.1 of 90 min | find 4.619 box 2.014 visible 0.790 identity 2.157
+step 2, 0.1 of 90 min | find 4.627 box 2.014 visible 0.790 identity 2.168
+step 3, 0.2 of 90 min | find 4.629 box 2.013 visible 0.789 identity 2.172
+step 100, 2.1 of 90 min | find 3.134 box 1.993 visible 0.586 identity 1.704
+step 200, 4.2 of 90 min | find 2.896 box 1.745 visible 0.532 identity 1.958
+step 300, 6.3 of 90 min | find 2.786 box 1.521 visible 0.574 identity 2.195
+step 400, 8.3 of 90 min | find 2.586 box 1.228 visible 0.543 identity 2.026
+step 500, 10.4 of 90 min | find 2.460 box 1.201 visible 0.523 identity 1.938
+step 600, 12.4 of 90 min | find 2.367 box 1.095 visible 0.526 identity 1.748
+step 700, 14.5 of 90 min | find 2.335 box 1.050 visible 0.503 identity 1.697
+step 800, 16.5 of 90 min | find 2.290 box 1.116 visible 0.505 identity 1.680
+step 900, 18.6 of 90 min | find 2.254 box 1.062 visible 0.510 identity 1.736
+step 1000, 20.6 of 90 min | find 2.227 box 1.033 visible 0.497 identity 1.627
+CHECK on unseen videos: {"pairs": 200, "target_found_first_%": 25.3, "found_first_small_%": 19.0, "visible_or_gone_right_%": 68.1, "identity_auc_%": 80.6}
+step 1100, 23.2 of 90 min | find 2.142 box 1.071 visible 0.491 identity 1.623
+step 1200, 25.2 of 90 min | find 2.127 box 0.964 visible 0.480 identity 1.725
+step 1300, 27.3 of 90 min | find 2.156 box 0.998 visible 0.453 identity 1.739
+step 1400, 29.4 of 90 min | find 2.189 box 0.968 visible 0.485 identity 1.538
+step 1500, 31.4 of 90 min | find 2.054 box 1.003 visible 0.455 identity 1.612
+step 1600, 33.5 of 90 min | find 2.086 box 0.938 visible 0.451 identity 1.495
+step 1700, 35.5 of 90 min | find 2.121 box 0.973 visible 0.463 identity 1.558
+step 1800, 37.6 of 90 min | find 2.093 box 0.935 visible 0.498 identity 1.536
+step 1900, 39.6 of 90 min | find 2.097 box 0.923 visible 0.484 identity 1.576
+step 2000, 41.7 of 90 min | find 2.092 box 0.957 visible 0.470 identity 1.511
+CHECK on unseen videos: {"pairs": 200, "target_found_first_%": 36.7, "found_first_small_%": 9.5, "visible_or_gone_right_%": 69.3, "identity_auc_%": 83.4}
+step 2100, 44.2 of 90 min | find 1.999 box 0.921 visible 0.461 identity 1.433
+step 2200, 46.3 of 90 min | find 1.898 box 0.888 visible 0.420 identity 1.427
+step 2300, 48.3 of 90 min | find 2.014 box 0.863 visible 0.386 identity 1.423
+step 2400, 50.4 of 90 min | find 1.889 box 0.911 visible 0.406 identity 1.359
+step 2500, 52.4 of 90 min | find 1.892 box 0.890 visible 0.395 identity 1.450
+step 2600, 54.5 of 90 min | find 2.011 box 0.860 visible 0.449 identity 1.428
+step 2700, 56.5 of 90 min | find 1.819 box 0.858 visible 0.400 identity 1.322
+step 2800, 58.6 of 90 min | find 1.823 box 0.819 visible 0.392 identity 1.329
+step 2900, 60.6 of 90 min | find 1.893 box 0.816 visible 0.404 identity 1.330
+step 3000, 62.7 of 90 min | find 1.800 box 0.838 visible 0.374 identity 1.279
+CHECK on unseen videos: {"pairs": 200, "target_found_first_%": 46.8, "found_first_small_%": 9.5, "visible_or_gone_right_%": 76.3, "identity_auc_%": 87.2}
+step 3100, 65.2 of 90 min | find 1.798 box 0.778 visible 0.364 identity 1.188
+step 3200, 67.3 of 90 min | find 1.638 box 0.815 visible 0.352 identity 1.139
+step 3300, 69.3 of 90 min | find 1.649 box 0.792 visible 0.400 identity 1.239
+step 3400, 71.4 of 90 min | find 1.712 box 0.802 visible 0.376 identity 1.224
+step 3500, 73.4 of 90 min | find 1.636 box 0.723 visible 0.336 identity 1.114
+step 3600, 75.5 of 90 min | find 1.708 box 0.740 visible 0.332 identity 1.079
+step 3700, 77.5 of 90 min | find 1.679 box 0.777 visible 0.352 identity 1.118
+step 3800, 79.6 of 90 min | find 1.693 box 0.779 visible 0.323 identity 1.111
+step 3900, 81.6 of 90 min | find 1.749 box 0.756 visible 0.338 identity 1.213
+step 4000, 83.7 of 90 min | find 1.644 box 0.728 visible 0.314 identity 1.105
+CHECK on unseen videos: {"pairs": 200, "target_found_first_%": 47.5, "found_first_small_%": 14.3, "visible_or_gone_right_%": 76.9, "identity_auc_%": 87.9}
+step 4100, 86.2 of 90 min | find 1.588 box 0.749 visible 0.338 identity 1.103
+step 4200, 88.2 of 90 min | find 1.569 box 0.766 visible 0.328 identity 1.026
+FINAL CHECK on unseen videos: {"pairs": 600, "target_found_first_%": 51.7, "found_first_small_%": 8.9, "visible_or_gone_right_%": 73.1, "identity_auc_%": 88.1}
+limits: {"other": 0.191, "same": 0.74, "present": 0.8, "found_score": 0.341}
+trained: /kaggle/working/head.pt, 110 min

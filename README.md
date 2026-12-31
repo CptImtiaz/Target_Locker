@@ -3,7 +3,8 @@
 A single-object tracker for long videos and drone videos. DAM4SAM-T (SAM 2.1 tiny) tracks as published;
 the new parts step in when it loses the target, returns on another object, or moves to a lookalike.
 
-**Status: experimental. The new parts are not trained yet and there are no accuracy results yet.**
+**Status: experimental. The new parts are trained (`weights/head.pt`); the comparison with DAM4SAM-T is not finished,
+so there are no tracking results yet.**
 
 | Part | File | Trained |
 |---|---|---|
@@ -20,6 +21,21 @@ downloads the data, trains, tests against DAM4SAM-T and writes all metrics and s
 
 After a change in `tl2/`, run `python scripts/build_notebook.py`. Quick checks: `python tests/check_report.py`,
 `python tests/check_motion.py`.
+
+## Trained weights
+`weights/head.pt`: about 4,200 steps, 12 picture pairs per step, 90 minutes on two T4 GPUs, 700 training videos.
+To test without training again, add it to the Kaggle notebook as an input (file name `head.pt`).
+
+Check on 78 held-out training videos (600 pairs), full log in `results/training_log.txt`:
+
+| | Result |
+|---|---|
+| Target found as first choice (IoU > 0.5) | 51.7% |
+| Same, targets under 32 px (of 1024) | 8.9% |
+| Visible or gone right (50 = guessing) | 73.1% |
+| Identity AUROC, target or lookalike (50 = guessing) | 88.1% |
+
+These numbers test the trained parts alone, not the tracker.
 
 ## Data
 * Training: LaSOT and VisDrone-SOT **training** videos only; the videos of all test clips are left out.
