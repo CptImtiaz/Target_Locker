@@ -18,6 +18,8 @@ class ModelPaths:
     sam2_root: str = "third_party/sam2_streaming"
     sam2_config: str = "sam2.1/sam2.1_hiera_t.yaml"
     sam2_checkpoint: str = "checkpoints/sam2.1_hiera_tiny.pt"
+    tracker: str = "sam2"                 # sam2 | dam4sam (published DAM4SAM-T code, same weights; own process)
+    external_code: str = "third_party/external"   # folder with the published code (scripts/run_external.py --download)
     siglip: str = "google/siglip2-base-patch16-224"
     detector: str = "IDEA-Research/grounding-dino-tiny"
     identity_head: str | None = None      # trained projection head (.pt); None = raw SigLIP 2
@@ -65,6 +67,15 @@ class Search:
     nms_iou: float = 0.55
     top_k: int = 12
     reinit_min_overlap: float = 0.10
+    keep_sam2: bool = False               # SAM2 keeps running during a search and may pick the target up again itself
+    resume_level: float = 0.5             # identity needed for that: 0 = loss_threshold, 1 = trust_threshold
+    resume_confirmations: int = 2         # ... in this many frames in a row
+    resume_overlap: float = 0.5           # an accepted candidate on SAM2's own mask continues that track
+    show_unconfirmed: bool = False        # with keep_sam2: report the tracker's box during a search, confidence < 0.5
+    show_level: float = 0.0               # identity needed for that, same scale as resume_level (may be negative)
+    zoom_below: float = 0.0               # target side / frame side below which an enlarged crop is also searched
+    zoom_window: float = 0.4              # crop side as a fraction of the frame sides
+    extra_prompt: str = ""                # second detector phrase next to the category, e.g. "object"
 
 
 @dataclass
@@ -114,6 +125,26 @@ class Decision:
 
 
 @dataclass
+class Views:
+    """Second, enlarged view of the target (twoview.py)."""
+    enabled: bool = False                 # needs paths.tracker = dam4sam
+    window: float = 8.0                   # window side / target side
+    min_window: float = 0.2               # window side / frame side
+    max_window: float = 0.8               # a target that needs a larger window gets no second view
+    slack: float = 0.2                    # the window moves when the target is this far from its middle (/ window side)
+    resize: float = 1.5                   # ... and is resized when the target's size changed by this factor
+    agree: float = 0.3                    # overlap at which both views mean the same object
+    margin: float = 0.15                  # identity difference, summed over frames, that changes the believed view
+    show_agree: float = -0.5              # identity needed to report a box, same scale as search.resume_level
+    show_single: float = -0.25            # ... when the views do not agree
+    hold: int = 5                         # frames the window stays at a place the detector proposed
+    motion: float = 0.0                   # weight of the motion prediction when the views disagree (0 = identity only)
+    repair_after: int = 0                 # restart the wrong view after this many frames of disagreement (0 = never)
+    full_every: int = 1                   # while all is well, use the whole-frame view only in every n-th frame
+    head: str | None = None               # identity head for tracked boxes, trained on small and blurred crops (viewhead.py)
+
+
+@dataclass
 class Runtime:
     device: str = "cuda"
     max_side: int = 960                   # frames are resized so the long side is at most this
@@ -131,6 +162,7 @@ class Config:
     memory: Memory = field(default_factory=Memory)
     fusion: Fusion = field(default_factory=Fusion)
     decision: Decision = field(default_factory=Decision)
+    views: Views = field(default_factory=Views)
     runtime: Runtime = field(default_factory=Runtime)
 
     # ------------------------------------------------------------------ helpers

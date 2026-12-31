@@ -211,6 +211,47 @@ class TestPipeline(unittest.TestCase):
         self.assertTrue(np.isfinite(seq.gt).all())
         self.assertTrue(seq.attributes["OV"])
 
+    def test_1d_visdrone_and_dtb70(self):
+        import cv2, zipfile
+        from target_locker import fetch
+        jpg = cv2.imencode(".jpg", np.zeros((60, 80, 3), np.uint8))[1].tobytes()
+        zp, part, row = self.tmp / "vis.zip", fetch.VISDRONE_PART, "10,10,20,30\n"
+        with zipfile.ZipFile(zp, "w") as zf:
+            for v, n in (("uav0000001_00000_s", 5), ("uav0000001_00100_s", 4)):
+                zf.writestr(f"{part}annotations/{v}.txt", row * n)
+                for i in range(n):
+                    zf.writestr(f"{part}sequences/{v}/img{i + 1:07d}.jpg", jpg)
+            zf.writestr(part.replace("test-dev", "train") + "annotations/uav0000009_00000_s.txt", row)   # not a test video
+        root = self.tmp / "visdrone"
+        fetch.fetch_visdrone(root, self.tmp, limit=1, source=zp)
+        self.assertEqual(len(data.get_dataset("visdrone", root).names), 1)
+        fetch.fetch_visdrone(root, self.tmp, source=zp)
+        ds = data.get_dataset("visdrone", root)
+        self.assertEqual([len(s) for s in ds], [5, 4])
+        self.assertFalse(ds.load(ds.names[0]).absent.any())
+        self.assertEqual(data.mini_protocol(ds.names), ds.names)
+        bad = self.tmp / "bad.zip"
+        with zipfile.ZipFile(bad, "w") as zf:                                    # one frame is missing
+            zf.writestr(f"{part}annotations/x.txt", row * 2)
+            zf.writestr(f"{part}sequences/x/img0000001.jpg", jpg)
+        with self.assertRaises(RuntimeError):
+            fetch.fetch_visdrone(self.tmp / "bad", self.tmp, tries=1, source=bad)
+        self.assertFalse((self.tmp / "bad" / "annotations" / "x.txt").exists())
+
+        zp = self.tmp / "dtb.zip"
+        with zipfile.ZipFile(zp, "w") as zf:
+            zf.writestr("DTB70/Car6/groundtruth_rect.txt", row * 2 + "0,0,0,0\n" * 2 + row)
+            for i in range(5):
+                zf.writestr(f"DTB70/Car6/img/{i + 1:05d}.jpg", jpg)
+        fetch.get_dtb70(self.tmp / "dtb70", zp)
+        fetch.get_dtb70(self.tmp / "dtb70_link", self.tmp / "dtb70" / "DTB70")       # attached folder
+        for root in ("dtb70", "dtb70_link"):
+            seq = data.get_dataset("dtb70", self.tmp / root).load("Car6")
+            self.assertEqual(seq.absent.tolist(), [False, False, True, True, False])
+            self.assertEqual(seq.category, "Car")
+            self.assertTrue(seq.attributes["OV"])
+            self.assertFalse(seq.attributes["FOC"])
+
     def test_2_gradcam_on_tiny_vit(self):
         from target_locker.explain import SiglipGradCAM, gradcam_figure, parameter_table
 

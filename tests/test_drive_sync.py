@@ -264,7 +264,7 @@ class TestReuse(unittest.TestCase):
     def test_only_the_full_ablation_equals_a_main_method_and_is_copied(self):
         sys.path.insert(0, str(REPO / "scripts"))
         from run_experiments import main_equivalents, reuse_results
-        from target_locker.experiments import base_config, variants
+        from target_locker.experiments import base_config, by_tracker, variants
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             for c in ("calibration", "calibration_raw"):
@@ -272,6 +272,14 @@ class TestReuse(unittest.TestCase):
             vs = variants("ablation_core", base_config(), str(tmp))
             self.assertEqual(main_equivalents("ablation_core", vs, base_config(), str(tmp)), {"full": "target_locker"})
             self.assertEqual(main_equivalents("main", vs, base_config(), str(tmp)), {})
+            m = variants("main", base_config(), str(tmp))
+            self.assertEqual((m["sam2_only"].paths.tracker, m["target_locker"].paths.tracker), ("sam2", "dam4sam"))
+            self.assertFalse(m["sam2_only"].search.show_unconfirmed or m["sam2_only"].search.use_reacquisition)
+            self.assertTrue(m["target_locker"].search.show_unconfirmed and m["target_locker"].search.keep_sam2)
+            for group, all_vs in (("main", m), ("ablation_core", vs)):      # the split per process matches the settings
+                for tracker, names in by_tracker(group).items():
+                    self.assertEqual({all_vs[n].paths.tracker for n in names}, {tracker})
+                self.assertEqual(sorted(sum(by_tracker(group).values(), [])), sorted(all_vs))
             src, dst = tmp / "target_locker", tmp / "abl__full"
             src.mkdir()
             for end in (".txt", "_conf.txt", "_identity.txt", "_state.txt", "_search.jsonl.gz", "_meta.json"):

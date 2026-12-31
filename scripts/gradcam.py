@@ -8,6 +8,7 @@ category (a different instance of the same kind of object).
         --out .../results/report/figures --sequences airplane-1 car-2 person-1
 """
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -44,10 +45,13 @@ def main():
     head = IdentityHead.load(Path(args.artifacts) / "identity_head.pt", device=cfg.runtime.device)
     cams = {"SigLIP 2": SiglipGradCAM(emb, None), "+ identity head": SiglipGradCAM(emb, head)}
     ds = data.get_dataset(args.dataset, args.data_root)
-    names = args.sequences or data.mini_protocol(ds.names, 1)[:4]
+    groups = {}                                    # car-3 and car3 are both videos of a car
+    for n in ds.names:
+        groups.setdefault(re.sub(r"\d+$", "", n.rsplit("-", 1)[0]), []).append(n)
+    names = args.sequences or [g[0] for g in groups.values() if len(g) > 1][:4]
     for name in names:
         seq = ds.load(name)
-        others = [n for n in ds.names if n.rsplit("-", 1)[0] == seq.category and n != name]
+        others = [n for n in ds.names if re.sub(r"\d+$", "", n.rsplit("-", 1)[0]) == seq.category and n != name]
         rows = []
         anchor_crop = target_crop(seq, 0.0)
         raw_anchor = emb.embed([anchor_crop])[0]

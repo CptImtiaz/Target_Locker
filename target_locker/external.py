@@ -238,6 +238,64 @@ class Dam4Sam:
             yield last["logits"][0, 0]
 
 
+class Dam4SamSegmenter:
+    """DAM4SAM-T with the interface of ``backends.SAM2Segmenter``, so Target Locker can use it as its tracker.
+
+    The network is loaded once; every start() begins with an empty memory, as for a new video."""
+
+    def __init__(self, code_dir, checkpoint, timer, device="cuda", module=None):
+        self.module, self._second = module or Dam4Sam(code_dir, checkpoint, device).dt, None
+        self.trk = self.module.DAM4SAMTracker("sam21pp-T")
+        self.p, self.timer, self.device, self.logits = self.trk.predictor, timer, device, None
+        self.p.fill_hole_area = 0
+        self.predictor = self.p                         # same name as in SAM2Segmenter
+        propagate, add_mask = self.p.propagate_in_video, self.p.add_new_mask
+
+        def keep(*a, **k):
+            for out in propagate(*a, **k):
+                self.logits = out[2]
+                yield out
+
+        def keep_first(*a, **k):
+            out = add_mask(*a, **k)
+            self.logits = out[2]
+            return out
+        self.p.propagate_in_video, self.p.add_new_mask = keep, keep_first
+
+    def second(self):
+        """Another tracker of the same kind with its own memory."""
+        if self._second is None:
+            self._second = Dam4SamSegmenter(None, None, self.timer, self.device, self.module)
+        return self._second
+
+    def _call(self, key, fn, frame, *a, **k):
+        import torch
+        from PIL import Image
+        from .backends import _decode_mask, _sync
+        t0 = time.perf_counter()
+        with torch.inference_mode(), torch.autocast("cuda", dtype=torch.float16, enabled=self.device == "cuda"):
+            fn(Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)), *a, **k)
+            out = _decode_mask(self.logits, frame.shape[:2])
+        _sync(); self.timer.add(key, time.perf_counter() - t0)
+        return out
+
+    def start(self, frame, bbox=None, point=None):
+        if bbox is None:
+            raise ValueError("DAM4SAM starts from a box")
+        x1, y1, x2, y2 = (float(v) for v in bbox)
+        return self._call("sam2_init", self.trk.initialize, frame, None, bbox=[x1, y1, x2 - x1, y2 - y1])
+
+    def track(self, frame):
+        out = self._call("sam2_track", self.trk.track, frame)
+        t = self.trk.frame_index
+        if t % RELEASE_EVERY == 0:
+            release_dam4sam(self.trk.inference_state, t, self.p.memory_temporal_stride_for_eval)
+        return out
+
+    def stop(self):
+        self.trk.inference_state = {}
+
+
 TRACKERS = {"samurai_t": Samurai, "dam4sam_t": Dam4Sam}
 
 

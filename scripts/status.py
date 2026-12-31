@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from target_locker import data  # noqa: E402
 from target_locker.experiments import load_experiments  # noqa: E402
 
-DATASETS = ("lasot", "lasot_ext", "uav20l")
+DATASETS = tuple(data.DRONE_SETS)
 TRAIN_FILES = {"identity_head": "identity_head.pt", "fusion": "fusion.pt", "fusion_raw": "fusion_rawsiglip.pt",
                "calibration": "calibration.json", "calibration_raw": "calibration_raw.json"}
 
@@ -30,7 +30,7 @@ def expected_videos(name, root, protocol, subsample=1):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--work", required=True, help="folder with artifacts/ and results/")
-    ap.add_argument("--data-root", required=True, help="folder containing lasot/, lasot_ext/, uav20l/")
+    ap.add_argument("--data-root", required=True, help="folder containing uav20l/, visdrone/, dtb70/")
     ap.add_argument("--protocol", default="mini")
     ap.add_argument("--ablation-subsample", type=int, default=2)
     args = ap.parse_args()

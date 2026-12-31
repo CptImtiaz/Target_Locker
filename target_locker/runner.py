@@ -25,8 +25,10 @@ from .geometry import xywh_to_xyxy, xyxy_to_xywh
 
 
 # Raise this when the tracking method changes, so that older Target Locker results are run again.
-# 1: first version; 2: a loss needs two signs (tracker._step_locked).
-METHOD_VERSION = 2
+# 1: first version; 2: a loss needs two signs (tracker._step_locked);
+# 3: DAM4SAM-T as inner tracker, which keeps running and is reported during a search (experiments.yaml: method);
+# 4: a second DAM4SAM-T on an enlarged window that follows the target (twoview.py).
+METHOD_VERSION = 4
 
 
 def drop_outdated(runs_dir: Path) -> int:
@@ -80,7 +82,10 @@ def run_sequence(tracker, seq, out_dir: Path, max_side=960, max_frames=None, ove
     scale = 1.0
     before = _timer_snapshot(timer)
     for i in range(n):
-        frame, scale = _scale(seq.frames.read(i), max_side)
+        raw = seq.frames.read(i)
+        frame, scale = _scale(raw, max_side)
+        if getattr(tracker, "wants_native", False):
+            tracker.native = raw
         t0 = time.perf_counter()
         if i == 0:
             x1, y1, x2, y2 = xywh_to_xyxy(seq.gt[0])
@@ -111,6 +116,9 @@ def run_sequence(tracker, seq, out_dir: Path, max_side=960, max_frames=None, ove
     with gzip.open(out_dir / f"{seq.name}_search.jsonl.gz", "wt") as fh:
         for s in searches:
             fh.write(json.dumps(s) + "\n")
+    if getattr(tracker, "trace", None):                                  # what each view saw (native pixels, xyxy)
+        with gzip.open(out_dir / f"{seq.name}_views.json.gz", "wt") as fh:
+            json.dump(tracker.trace, fh)
     meta = {"sequence": seq.name, "category": seq.category, "frames": n, "seconds": round(t_total, 3),
             "fps": round(n / max(t_total, 1e-9), 3), "scale": scale,
             "summary": tracker.summary(), "config_hash": config_hash(tracker.cfg), "method": METHOD_VERSION}

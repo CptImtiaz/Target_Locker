@@ -12,6 +12,7 @@ Two GPUs: run two processes with --shard 0/2 and --shard 1/2 (see scripts/parall
 """
 import argparse
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -85,6 +86,13 @@ def main():
         vs = {k: v for k, v in vs.items() if k in args.variants}
     prefix = {"main": "", "ablation": "abl__", "ablation_core": "abl__", "sensitivity": ""}[args.group]
 
+    parts: dict[str, list[str]] = {}
+    for name, cfg in vs.items():
+        parts.setdefault(cfg.paths.tracker, []).append(name)
+    if len(parts) > 1:                                    # each inner tracker needs its own process
+        codes = [subprocess.run([sys.executable, *sys.argv, "--variants", *names]).returncode for names in parts.values()]
+        return max(codes, key=abs)
+
     from target_locker.backends import build_backends  # heavy imports only when running
     any_cfg = next(iter(vs.values()))
     seg, emb, det, timer = build_backends(any_cfg.apply({"search": {"use_reacquisition": True}}), REPO)
@@ -106,4 +114,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

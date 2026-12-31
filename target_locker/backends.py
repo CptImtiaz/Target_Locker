@@ -206,7 +206,14 @@ class GroundingDinoDetector:
 def build_backends(cfg: Config, repo_root: Path | None = None):
     """Load the three frozen foundation models once (reuse them across sequences)."""
     timer = Timer()
-    seg = SAM2Segmenter(cfg, repo_root, timer)
+    if cfg.paths.tracker == "dam4sam":
+        from .external import Dam4SamSegmenter
+        code, ckpt = ((repo_root or Path(".")) / p for p in (cfg.paths.external_code, cfg.paths.sam2_checkpoint))
+        seg = Dam4SamSegmenter(code, ckpt, timer, cfg.runtime.device)
+    elif cfg.paths.tracker == "sam2":
+        seg = SAM2Segmenter(cfg, repo_root, timer)
+    else:
+        raise ValueError(f"unknown tracker {cfg.paths.tracker!r}")
     emb = SiglipEmbedder(cfg, timer)
     det = GroundingDinoDetector(cfg, timer) if cfg.search.use_reacquisition else None
     return seg, emb, det, timer

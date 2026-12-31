@@ -235,6 +235,68 @@ class TestLossNeedsTwoSigns(unittest.TestCase):
         self.assertEqual(tl.distractors.summary()["stored"], 0)
 
 
+class TestSearch(unittest.TestCase):
+    KEEP = {"search": {"keep_sam2": True, "resume_level": 0.0}}
+
+    def _run(self, change, overrides, detector=True, occlude=None):
+        w = World(occlude=occlude)
+        seg, det = SwitchedSegmenter(w, change), FakeDetector(w)
+        if not detector:
+            det.detect = lambda frame, prompt: []
+        tl = TargetLocker(Config().apply(STRICT).apply(overrides), seg, FakeEmbedder(), det, fps=30)
+        return w, tl, run_world(tl, w, seg, det)
+
+    def test_sam2_resumes_its_track_when_the_target_returns(self):
+        w, tl, res = self._run({}, self.KEEP, detector=False, occlude=(40, 70))
+        self.assertEqual((tl.stats["loss_events"], tl.stats["resumed_tracks"]), (1, 1))
+        self.assertTrue(all(r.bbox is None for r in res[40:70]))
+        self.assertIsNotNone(res[71].bbox)                      # second good frame in a row
+        _, tl, res = self._run({}, {}, detector=False, occlude=(40, 70))
+        self.assertTrue(all(r.bbox is None for r in res[70:]))  # without it nothing is found
+
+    def test_sam2_on_another_object_does_not_resume(self):
+        _, tl, res = self._run({i: "lookalike" for i in range(24, 120)}, self.KEEP, detector=False)
+        self.assertEqual((tl.stats["loss_events"], tl.stats["resumed_tracks"]), (1, 0))
+        self.assertIsNone(res[-1].bbox)
+
+    def test_unconfirmed_box_is_shown_but_not_trusted(self):
+        show = {"search": {"keep_sam2": True, "show_unconfirmed": True, "resume_confirmations": 999}}
+        w, tl, res = self._run({}, show, detector=False, occlude=(40, 70))
+        self.assertTrue(all(r.bbox is None for r in res[40:70]))
+        late = res[72:]                                         # it is back, but never confirmed
+        self.assertTrue(all(r.state == "SEARCHING" and r.bbox is not None and 0 < r.confidence < 0.5 for r in late))
+        self.assertEqual(tl.stats["confirmed_reacquisitions"], 0)
+        _, tl, res = self._run({i: "lookalike" for i in range(24, 120)}, show, detector=False)
+        self.assertIsNone(res[-1].bbox)                         # low identity: nothing is shown
+
+    def test_detector_still_finds_it_when_sam2_is_wrong(self):
+        w, tl, res = self._run({i: "empty" for i in range(21, 40)}, {"search": {"keep_sam2": True, "resume_confirmations": 999}})
+        self.assertGreater(tl.stats["confirmed_reacquisitions"], tl.stats["resumed_tracks"])
+        self.assertGreater(iou_xyxy(res[-1].bbox, w.box("target", w.n - 1)), 0.9)
+
+    def test_small_target_is_also_searched_in_a_crop(self):
+        w = World(occlude=(40, 70))
+        seg, det = FakeSegmenter(w), FakeDetector(w)
+        shapes = []
+
+        def detect(frame, prompt):
+            shapes.append((frame.shape[:2], prompt))
+            if frame.shape[0] == w.h:
+                return []                                       # too small in the full frame
+            stripe = np.argwhere((frame == 240).all(2))         # only the target has it; 10 px below its top
+            if len(stripe) < 20:
+                return []
+            (y, x0), x1 = stripe.min(0), stripe[:, 1].max() + 1
+            return [((float(x0), float(y - 10), float(x1), float(y + 30)), 0.9)]
+        det.detect = detect
+        tl = TargetLocker(Config().apply(STRICT).apply(
+            {"search": {"zoom_below": 0.5, "zoom_window": 0.5, "extra_prompt": "object"}}), seg, FakeEmbedder(), det, fps=30)
+        res = run_world(tl, w, seg, det)
+        self.assertIn((120, 160), {s for s, _ in shapes})
+        self.assertTrue(all(p.endswith(". object") for _, p in shapes))
+        self.assertGreater(iou_xyxy(res[-1].bbox, w.box("target", w.n - 1)), 0.9)
+
+
 class TestOutdatedResults(unittest.TestCase):
     def test_only_old_target_locker_results_are_dropped(self):
         import json

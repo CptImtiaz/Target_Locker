@@ -96,13 +96,13 @@ class TestLauncherAndStatus(unittest.TestCase):
     def test_status_counts_finished_videos(self):
         tmp = Path(tempfile.mkdtemp())
         try:
-            root = tmp / "data" / "lasot"
             for k in range(2):
-                write_world_sequence(World(n=10, seed=k, sid=k + 1), root / "box", f"box-{k + 1}")
-            (root / "testing_set.txt").write_text("box-1\nbox-2\n")      # no download
-            run = tmp / "work" / "results" / "runs" / "lasot" / "target_locker"
+                d = tmp / "data" / "dtb70" / "DTB70" / f"Box{k + 1}"
+                (d / "img").mkdir(parents=True)
+                (d / "groundtruth_rect.txt").write_text("1,1,5,5\n")
+            run = tmp / "work" / "results" / "runs" / "dtb70" / "target_locker"
             run.mkdir(parents=True)
-            (run / "box-1_meta.json").write_text("{}")
+            (run / "Box1_meta.json").write_text("{}")
             r = subprocess.run([sys.executable, str(REPO / "scripts" / "status.py"), "--work", str(tmp / "work"),
                                 "--data-root", str(tmp / "data"), "--protocol", "full"],
                                capture_output=True, text=True, timeout=120)
@@ -110,8 +110,7 @@ class TestLauncherAndStatus(unittest.TestCase):
             st = json.loads((tmp / "work" / "status.json").read_text())
             self.assertFalse(st["all_done"])
             self.assertFalse(st["training"]["identity_head"])
-            if "lasot/target_locker" in st["runs"]:            # LaSOT layout recognised
-                self.assertTrue(st["runs"]["lasot/target_locker"].startswith("1/"))
+            self.assertEqual(st["runs"]["dtb70/target_locker"], "1/2")
             self.assertTrue(any("uav20l" in s for s in st["left"]))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)

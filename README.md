@@ -31,7 +31,7 @@ target_locker/        the method and the experiment code (importable package)
   geometry.py           mask-leak (shadow) guard, box utilities
   heads.py              IdentityHead, FusionModel (the trained parts)
   training.py           data collection, training, calibration
-  data.py               LaSOT, LaSOT_ext, UAV20L, generic folder datasets; GT-derived attributes
+  data.py               LaSOT, LaSOT_ext, UAV20L, VisDrone-SOT, DTB70, generic folder datasets; GT-derived attributes
   runner.py             benchmark runner (resumable), external-result import
   metrics.py            OPE, long-term, re-acquisition, calibration metrics
   stats.py              Wilcoxon + Holm, bootstrap CIs, effect sizes, Friedman + Nemenyi
@@ -82,27 +82,25 @@ pip install -r requirements.txt
 wget -P checkpoints https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt
 python -m pytest -q tests                                  # CPU, ~1 min
 
-# data (Hugging Face: l-lt/LaSOT, l-lt/LaSOT-ext), one category zip at a time
-python scripts/prepare_data.py --dataset lasot     --root data/lasot
-python scripts/prepare_data.py --dataset lasot_ext --root data/lasot_ext
-
 # training on LaSOT *training* videos only
 python scripts/train.py --stage all --lasot-root data/lasot_train --artifacts artifacts
 
 # experiments
 python scripts/prepare_data.py --dataset uav20l   --root data/uav20l --uav-zip Dataset_UAV123.zip   # manual download
+python scripts/prepare_data.py --dataset visdrone --root data/visdrone                              # 12 GB, automatic
+python scripts/prepare_data.py --dataset dtb70    --root data/dtb70                                 # 1.4 GB, needs kagglehub
 
-for ds in lasot lasot_ext uav20l; do
+for ds in uav20l visdrone dtb70; do
   python scripts/run_experiments.py --dataset $ds --data-root data/$ds --group main        --artifacts artifacts
   python scripts/run_experiments.py --dataset $ds --data-root data/$ds --group ablation    --protocol mini --artifacts artifacts
   python scripts/run_experiments.py --dataset $ds --data-root data/$ds --group sensitivity --protocol mini --artifacts artifacts
 done
 
 # analysis
-python scripts/complexity.py --artifacts artifacts --results results/runs/lasot/target_locker --out artifacts/complexity.json
-python scripts/gradcam.py    --data-root data/lasot --artifacts artifacts --out results/report/figures
+python scripts/complexity.py --artifacts artifacts --results results/runs/uav20l/target_locker --out artifacts/complexity.json
+python scripts/gradcam.py    --dataset uav20l --data-root data/uav20l --artifacts artifacts --out results/report/figures
 python scripts/make_report.py --results results/runs --out results/report --artifacts artifacts \
-       --dataset lasot=data/lasot --dataset lasot_ext=data/lasot_ext --dataset uav20l=data/uav20l
+       --dataset uav20l=data/uav20l --dataset visdrone=data/visdrone --dataset dtb70=data/dtb70
 ```
 
 The report folder then holds `summary.md`, `tables/` (CSV, Markdown, LaTeX `booktabs`) and
@@ -110,35 +108,49 @@ The report folder then holds `summary.md`, `tables/` (CSV, Markdown, LaTeX `book
 
 ## 4. Experimental protocol
 
-**Datasets (three test benchmarks).**
+**Datasets.** Training uses LaSOT *training* videos only. The test uses 125 drone videos, all of them:
 
-| Dataset | Videos | Role | Download |
-|---|---|---|---|
-| LaSOT test (Fan et al., CVPR 2019) | 280, 70 categories, ~2,500 frames each | main long-term benchmark | automatic (Hugging Face `l-lt/LaSOT`) |
-| LaSOT_ext (Fan et al., IJCV 2021) | 150, 15 new categories, many look-alikes | unseen categories, distractors | automatic (Hugging Face `l-lt/LaSOT-ext`) |
-| UAV20L (Mueller et al., ECCV 2016) | 20 long aerial videos (~2,900 frames each) | unseen domain (drone view), out-of-view | manual: `Dataset_UAV123.zip` from the KAUST UAV123 page, then `prepare_data.py --dataset uav20l --uav-zip ...` |
+| Test set | Videos | Frames | Labelled returns of the target | Download |
+|---|---|---|---|---|
+| UAV20L (Mueller et al., ECCV 2016) | 20 | 58,670 | 38, in 9 videos | manual: `Dataset_UAV123.zip` from the KAUST UAV123 page |
+| VisDrone-SOT2019 test-dev (Du et al., ICCVW 2019) | 35 | 32,922 | none: every frame has a box | automatic (Hugging Face `huseyincavus/visdrone2019-sot`, only the test-dev part) |
+| DTB70 (Li and Yeung, AAAI 2017) | 70 | 15,777 | 3, in 3 videos | automatic (Kaggle `galaxythereal/dtb70-sot`) |
 
-All are initialised from the first-frame box (one-pass protocol). In UAV20L, out-of-view frames are
-NaN rows in the annotation and become the absence label.
+All are initialised from the first-frame box (one-pass protocol). NaN rows (UAV20L) and `0,0,0,0` rows (DTB70)
+become the absence label. Re-acquisition is therefore measured on 41 returns, almost all of them in UAV20L.
 
-**Generalisation.** Training uses LaSOT only, so LaSOT_ext tests unseen categories and UAV20L an
-unseen viewpoint and domain.
+**Generalisation.** No drone video is used for training, so all three sets test an unseen viewpoint and domain.
 
 **No test leakage.** The identity head uses the first 8 *training* videos of every LaSOT category.
 The fusion data use 2 *other* training videos per category. Validation for early stopping,
 temperature scaling and threshold calibration is a sequence-held-out part of those training videos.
-LaSOT_ext categories never appear in training, so LaSOT_ext also measures generalisation to unseen
-categories.
+The loss rule was revised after a first run on 5 UAV20L videos (bike1, bird1, car1, car16, car3); report this.
 
-**Mini protocol.** The first test video of every category (70 LaSOT, 15 LaSOT_ext). It is used for the
-many ablation and sensitivity runs; the main comparison uses the full sets.
+**Mini protocol.** One video per category for LaSOT and LaSOT_ext, whose loaders are kept. It keeps every drone video.
+
+**Method version 4** (called "version 10" in the test notebooks). Target Locker runs the published DAM4SAM-T code twice:
+on the whole frame and on an enlarged window that follows the target (`target_locker/twoview.py`). The trained identity
+head and the target's motion decide when the two views disagree, a view that stays on the wrong object is restarted, and
+the detector with the trained fusion searches when the target is lost. The settings are under `method:` in
+`configs/experiments.yaml`. Papers must cite DAM4SAM and compare with DAM4SAM-T alone.
+
+Quick check on 10 short drone clips (4,284 frames; not the final test). Version 4 is the best Target Locker so far, but
+it does **not** beat DAM4SAM-T alone yet:
+
+| Method | AUC | F-score | Found again | Box while absent | FPS (T4) |
+|---|---|---|---|---|---|
+| SAM2.1-T | 70.7 | 73.6 | 5/8 | 31.0% | 5.6 |
+| SAMURAI-T | 74.4 | 74.8 | 7/8 | 33.8% | 4.9 |
+| DAM4SAM-T | **76.1** | **77.0** | 7/8 | **25.6%** | 5.5 |
+| Target Locker, method version 3 | 75.3 | 75.6 | 7/8 | 47.4% | 4.9 |
+| Target Locker, method version 4 | 75.4 | 75.8 | 7/8 | 31.6% | 3.8 |
 
 **Variants (`configs/experiments.yaml`).**
 
 | Group | Variants |
 |---|---|
 | Main | `sam2_only` (SAM2.1-T as is), `target_locker` (ours), and two published trackers run with their own code: SAMURAI-T and DAM4SAM-T |
-| Ablation (vs `full`) | no identity head; heuristic fusion; no calibration; no appearance / motion / geometry / colour cue (fusion retrained without that cue); no distractor memory; no abstention; gate k=1; gate k=3; no geometry validator; no camera compensation; memory updated from untrusted frames; no re-acquisition |
+| Ablation (vs `full`) | plain SAM2.1-T as inner tracker; no unconfirmed box; no zoom; inner tracker stops during a search; no identity head; heuristic fusion; no calibration; no appearance / motion / geometry / colour cue (fusion retrained without that cue); no distractor memory; no abstention; gate k=1; gate k=3; no geometry validator; no camera compensation; memory updated from untrusted frames; no re-acquisition |
 | Sensitivity | verify period, search period, detector threshold, acceptance probability, probability margin, Kalman process noise |
 
 ### Preprocessing (standard protocol, no test-time augmentation)
@@ -163,7 +175,7 @@ box sizes, attribute counts), distribution plots, attribute bars, visibility tim
 | Metric | Definition |
 |---|---|
 | AUC, P, P_norm | one-pass success AUC over 21 IoU thresholds, precision at 20 px, normalised precision at 0.2 (LaSOT toolkit conventions) |
-| Pr, Re, F | long-term tracking precision / recall / F-score over the presence-confidence threshold (Lukezic et al., 2021), evaluated with the LaSOT absence labels |
+| Pr, Re, F | long-term tracking precision / recall / F-score over the presence-confidence threshold (Lukezic et al., 2021), evaluated with the absence labels of the dataset |
 | Coverage | fraction of visible frames with IoU >= 0.5 |
 | RSR, RSR-long | re-acquisition success: after an absence of >= 10 frames (>= 100 for "long"), the target is relocked (IoU >= 0.5) within 5 s of reappearing |
 | Delay | median frames from reappearance to the first correct frame |
@@ -180,12 +192,12 @@ LONG > 3000 frames, LONG_ABS an absence of >= 100 frames.
 
 ### Cross-dataset comparison
 
-With both datasets evaluated, the report adds a section showing how each method performs on each one:
-a side-by-side table (AUC, P_norm, F, RSR, WRR on LaSOT, LaSOT_ext and UAV20L) with the generalisation gap
-(each dataset minus LaSOT) and the mean rank over datasets; slope charts (each method's change from
+With several datasets evaluated, the report adds a section showing how each method performs on each one:
+a side-by-side table (AUC, P_norm, F, RSR, WRR on UAV20L, VisDrone-SOT and DTB70) with the AUC difference
+(each dataset minus UAV20L) and the mean rank over datasets; slope charts (each method's change from
 dataset to dataset); grouped bars per dataset; and a forest plot of Target Locker's paired AUC gain over
-each baseline on each dataset, with 95% CIs and Holm-corrected Wilcoxon p-values. LaSOT_ext categories
-and UAV20L's aerial domain are never seen in training, so the gaps measure generalisation.
+each baseline on each dataset, with 95% CIs and Holm-corrected Wilcoxon p-values. The
+"AUC gap" columns compare how hard the drone sets are, not training against test domain.
 
 ## 6. Statistics
 
@@ -206,19 +218,17 @@ target, look-alike; raw vs head).
 
 ## 8. Compute planning
 
-LaSOT videos average about 2,500 frames, so the full test set is roughly 700k frames per variant.
-Run the speed check in the notebook (300 frames) and multiply. The main comparison on both full sets
-is the expensive part; ablations and sensitivity use the mini protocol. Runs resume at the video
+The 125 drone videos have 107,369 frames, so the 4 main methods process about 430,000 frames. At 5 frames per
+second on a T4 that is about 24 GPU hours, or 12 hours on two T4s. Runs resume at the video
 level, so the work can be spread over several Colab sessions.
 
-**Budget plan (one Colab GPU, several sessions).** `notebooks/Colab_Target_Locker.ipynb` trains on LaSOT train,
-then runs the 4 main methods on LaSOT mini (70) + LaSOT_ext mini (15) + UAV20L (20), then 7 core ablations on
-every 2nd of those videos, then the report. Results are kept on Google Drive, and each session continues where
+**Budget plan (one Colab GPU, several sessions).** `notebooks/Colab_Target_Locker.ipynb` trains on LaSOT train.
+Its test cells still use the earlier plan (LaSOT, LaSOT_ext, UAV20L); run the tests with the Kaggle notebook. Results are kept on Google Drive, and each session continues where
 the last one stopped. `scripts/status.py` lists what is left. On a machine with several GPUs,
 `scripts/parallel.py` gives each one its share of the videos (`--shard i/n`).
 
-**Two GPUs on Kaggle.** `notebooks/Kaggle_Target_Locker.ipynb` continues the same tests on Kaggle's GPU T4 x2 with the
-results on the same Google Drive folder (`target_locker/drive_sync.py`, `scripts/run_plan.py`). Do not run it together
+**Two GPUs on Kaggle.** `notebooks/Kaggle_Target_Locker.ipynb` runs the 4 main methods on the 125 drone videos, 7 core
+ablations on every 2nd of them, and the report, on Kaggle's GPU T4 x2, with the results on the same Google Drive folder (`target_locker/drive_sync.py`, `scripts/run_plan.py`). Do not run it together
 with the Colab notebook. The `full` ablation has the settings of `target_locker`, so its finished results are reused.
 
 ## 9. Honest notes

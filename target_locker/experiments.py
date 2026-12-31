@@ -42,9 +42,27 @@ def build_config(base: Config, overrides: dict, sweep: tuple | None = None) -> C
     return cfg
 
 
+def by_tracker(group: str, exp: dict | None = None) -> dict[str, list[str]]:
+    """Variants of a group per inner tracker. Each tracker has its own ``sam2`` package and needs its own process."""
+    exp = exp or load_experiments()
+    default = exp.get("method", {}).get("paths", {}).get("tracker", "sam2")
+    if group == "sensitivity":
+        return {default: []}
+    source = exp["main"] if group == "main" else exp["ablation"]
+    out: dict[str, list[str]] = {}
+    for name in (exp["ablation_core"] if group == "ablation_core" else source):
+        own = ((source[name] or {}).get("paths") or {}).get("tracker")
+        out.setdefault("sam2" if name == "sam2_only" else own or default, []).append(name)
+    return out
+
+
 def variants(group: str, base: Config, artifacts="artifacts", path=None) -> dict[str, Config]:
     exp = load_experiments(path or REPO / "configs" / "experiments.yaml", artifacts)
-    if group in ("main", "ablation"):
+    plain, base = base, base.apply(exp.get("method"))
+    if group == "main":
+        return {name: build_config(plain if name == "sam2_only" else base, ov or {}).apply({"name": name})
+                for name, ov in exp["main"].items()}
+    if group == "ablation":
         return {name: build_config(base, ov or {}).apply({"name": name}) for name, ov in exp[group].items()}
     if group == "ablation_core":
         return {name: build_config(base, exp["ablation"][name] or {}).apply({"name": name})
@@ -67,6 +85,8 @@ def make_tracker_factory(cfg: Config, segmenter, embedder, detector):
 
     head = IdentityHead.load(cfg.paths.identity_head, device=cfg.runtime.device) if cfg.paths.identity_head else None
     fusion = FusionModel.load(cfg.paths.fusion_model) if cfg.fusion.mode == "learned" else None
+    if cfg.views.enabled:
+        from .twoview import TwoViewLocker as TargetLocker  # noqa: F811
     return lambda fps: TargetLocker(cfg, segmenter, embedder, detector, fps, head, fusion)
 
 

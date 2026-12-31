@@ -84,9 +84,12 @@ class TargetLocker:
         self.last_identity = None
         self.lost_at = None
         self.low_checks = self.empty_masks = 0
+        self.sam2_running = True                                # False after a stop: its track is gone
+        self.resume_count = 0
+        self.last_seen = None                                   # (box, camera offset) of the last locked frame
         self.stats = dict(loss_events=0, search_rounds=0, abstentions=0, confirmed_reacquisitions=0,
                           rejected_reacquisitions=0, geometry_rejections=0, identity_rejections=0,
-                          identity_checks=0, locked_frames=0)
+                          identity_checks=0, locked_frames=0, resumed_tracks=0)
         self.decision_counts: dict[str, int] = {}
         self.events: list[dict] = []
 
@@ -121,6 +124,13 @@ class TargetLocker:
             ident = float(np.clip(0.5 + 0.5 * (s - lt.loss_threshold) / max(1e-6, lt.trust_threshold - lt.loss_threshold), 0, 1))
         return float(np.clip((quality if quality is not None else 1.0) * ident, 0.0, 1.0))
 
+    def _camera_offset(self):
+        return np.zeros(2) if self.camera.offset is None else np.array(self.camera.offset, float)
+
+    def _stop_sam2(self):
+        self.seg.stop()
+        self.sam2_running = False
+
     def _event(self, kind, **kw):
         e = {"frame": self.index, "event": kind, **kw}
         self.events.append(e)
@@ -147,6 +157,7 @@ class TargetLocker:
         label = self.identity.initialize(frame, target_box, description)
         self.memory.category = label
         self.memory.observe(frame, 0, target_box, self.initial_area, cam_offset=self.camera.offset, force=True)
+        self.last_seen = (tuple(target_box), self._camera_offset())
         self.last_identity = None
         self.stats["target_label"] = label
         self.stats["locked_frames"] += 1
@@ -194,12 +205,15 @@ class TargetLocker:
             self.stats["loss_events"] += 1
             self.lost_at = self.index
             self.low_checks = self.empty_masks = 0
+            self.resume_count = 0
             self.gate.reset()
-            self.seg.stop()
+            if not cfg.search.keep_sam2:
+                self._stop_sam2()
             self._event("lost", identity=identity)
             return FrameResult(self.index, "SEARCHING", None, 0.0, identity, quality, events=["lost"])
         self.previous_area = int(mask.sum())
         self.last_geometry = geometry(mask)
+        self.last_seen = (box, self._camera_offset())
         if identity is not None:
             self.last_identity = identity
             if identity >= lt.loss_threshold:                   # a doubtful frame never enters the memory
@@ -211,10 +225,69 @@ class TargetLocker:
                            mask if self.keep_masks else None)
 
     # ------------------------------------------------------------ SEARCHING
+    def _detect(self, frame):
+        """Detector boxes of the whole frame and, for a small target, of an enlarged crop where it was last seen."""
+        sc = self.cfg.search
+        prompt = f"{self.identity.label}. {sc.extra_prompt}" if sc.extra_prompt else self.identity.label
+        dets = list(self.det.detect(frame, prompt))
+        (x1, y1, x2, y2), offset = self.last_seen
+        h, w = frame.shape[:2]
+        if ((x2 - x1) * (y2 - y1) / (w * h)) ** 0.5 < sc.zoom_below:
+            cw, ch = int(w * sc.zoom_window), int(h * sc.zoom_window)
+            cx, cy = np.array([(x1 + x2) / 2, (y1 + y2) / 2]) + self._camera_offset() - offset
+            ox, oy = int(np.clip(cx - cw / 2, 0, w - cw)), int(np.clip(cy - ch / 2, 0, h - ch))
+            crop = np.ascontiguousarray(frame[oy:oy + ch, ox:ox + cw])
+            dets += [((a + ox, b + oy, c + ox, d + oy), s) for (a, b, c, d), s in self.det.detect(crop, prompt)]
+        return dets
+
+    def _follow_sam2(self, frame):
+        """Let SAM2 continue its track during a search. Returns (mask, box, quality, identity, embedding) or None."""
+        mask, quality = self.seg.track(frame)
+        box = bbox_from_mask(mask)
+        if box is None or not self._valid_mask(mask, None, self.initial_area):
+            self.resume_count = 0
+            return None
+        scores, embs = self.identity.score(frame, [box])
+        identity, needed = float(scores[0]), self._identity_at(self.cfg.search.resume_level)
+        self.resume_count = self.resume_count + 1 if identity >= needed else 0
+        return mask, box, quality, identity, embs[0]
+
+    def _identity_at(self, level):
+        """0 = loss threshold, 1 = trust threshold."""
+        lt = self.cfg.local
+        return lt.loss_threshold + level * (lt.trust_threshold - lt.loss_threshold)
+
+    def _unconfirmed(self, track):
+        """(box, confidence, identity) of the running track during a search. Not a lock: confidence stays below 0.5,
+        and nothing is written to the memory."""
+        sc = self.cfg.search
+        if track is None or not sc.show_unconfirmed or track[3] < self._identity_at(sc.show_level):
+            return None, 0.0, None if track is None else track[3]
+        quality = 1.0 if track[2] is None else float(np.clip(track[2], 0, 1))
+        return track[1], 0.49 * quality * float(np.clip(track[3], 0, 1)), track[3]
+
+    def _lock_again(self, frame, mask, box, quality, identity, emb, log, how):
+        cfg, lt = self.cfg, self.cfg.local
+        self.state = "LOCKED"
+        self.stats["confirmed_reacquisitions"] += 1
+        self.previous_area = int(mask.sum())
+        self.last_geometry = geometry(mask)
+        self.last_seen = (box, self._camera_offset())
+        self.last_identity = identity
+        self.identity.update_trusted(emb, identity)
+        self.memory.observe(frame, self.index, box, self.previous_area, identity, self.camera.offset,
+                            force=not cfg.memory.trusted_update_only, trust_threshold=lt.trust_threshold)
+        self._event("reacquired", identity=identity, how=how, after_frames=self.index - (self.lost_at or self.index))
+        self.gate.reset()
+        self.resume_count = 0
+        self.stats["locked_frames"] += 1
+        return FrameResult(self.index, "REACQUIRED", box, self._confidence(quality), identity, quality,
+                           mask if self.keep_masks else None, search=log, events=["reacquired"])
+
     def search_candidates(self, frame):
         """Detector proposals -> identity / distractor scores -> fused ranking (no state change)."""
         cfg = self.cfg
-        dets = self.det.detect(frame, self.identity.label) if self.det is not None else []
+        dets = self._detect(frame) if self.det is not None else []
         dets = _nms(dets, cfg.search.nms_iou, cfg.search.top_k)
         if not dets:
             return [], [], {}
@@ -229,9 +302,14 @@ class TargetLocker:
 
     def _step_searching(self, frame) -> FrameResult:
         cfg = self.cfg
+        track = self._follow_sam2(frame) if cfg.search.keep_sam2 and self.sam2_running else None
+        shown = self._unconfirmed(track)
+        if track is not None and self.resume_count >= cfg.search.resume_confirmations:
+            self.stats["resumed_tracks"] += 1
+            return self._lock_again(frame, *track, None, "sam2")
         since = self.index - (self.lost_at or self.index)
         if since % max(1, cfg.search.search_every) and since != 1:
-            return FrameResult(self.index, "SEARCHING", None, 0.0)
+            return FrameResult(self.index, "SEARCHING", *shown)
         self.stats["search_rounds"] += 1
         ranked, embs, weights = self.search_candidates(frame)
         decision = self.scorer.decide(ranked, weights)
@@ -246,15 +324,23 @@ class TargetLocker:
         if not decision.accepted:
             self.stats["abstentions"] += int(bool(ranked))
             self.gate.reset()
-            return FrameResult(self.index, "SEARCHING", None, 0.0, search=log)
+            return FrameResult(self.index, "SEARCHING", *shown, search=log)
         found = self.gate.consider(ranked[0])
         if found is None:
-            return FrameResult(self.index, "SEARCHING", None, 0.0, search=log)
+            return FrameResult(self.index, "SEARCHING", *shown, search=log)
+        if (track is not None and track[3] >= cfg.local.loss_threshold
+                and iou_xyxy(track[1], found.bbox) >= cfg.search.resume_overlap):
+            self.stats["resumed_tracks"] += 1                   # same object: keep SAM2's memory of it
+            if log is not None:
+                log["reinit"] = "accepted"
+            return self._lock_again(frame, *track, log, "sam2+detector")
         return self._try_reinitialize(frame, found, ranked, embs, log)
 
     def _try_reinitialize(self, frame, found, ranked, embs, log) -> FrameResult:
         cfg, lt = self.cfg, self.cfg.local
         mask, quality = self.seg.start(frame, bbox=found.bbox)
+        self.sam2_running = True
+        self.resume_count = 0
         new_box = bbox_from_mask(mask)
         # the shape may have changed since frame 0, so an odd shape is counted but identity decides
         self._geometry_ok(mask)
@@ -272,32 +358,20 @@ class TargetLocker:
             # only a failed identity check shows that this was another object
             if cfg.fusion.use_distractor_memory and found_emb is not None and identity is not None:
                 self.distractors.add(found_emb, "failed_reinit")
-            self.seg.stop()
+            self._stop_sam2()
             self.gate.reset()
             self._event("rejected_reinit", identity=identity)
             if log is not None:
                 log["reinit"] = "rejected"
             return FrameResult(self.index, "SEARCHING", None, 0.0, identity, quality, search=log)
-        # success
-        self.state = "LOCKED"
-        self.stats["confirmed_reacquisitions"] += 1
-        self.previous_area = int(mask.sum())
-        self.last_geometry = geometry(mask)
-        self.last_identity = identity
-        self.identity.update_trusted(emb, identity)
-        self.memory.observe(frame, self.index, new_box, self.previous_area, identity, self.camera.offset,
-                            force=not cfg.memory.trusted_update_only, trust_threshold=lt.trust_threshold)
         if cfg.fusion.use_distractor_memory and cfg.fusion.add_runner_up_negatives:
             for c, e in zip(ranked, embs):
                 if (c.bbox != found.bbox and c.identity_score >= cfg.fusion.runner_up_min_similarity
                         and iou_xyxy(c.bbox, new_box) < 0.1):
                     self.distractors.add(e, "runner_up")
-        self._event("reacquired", identity=identity, after_frames=self.index - (self.lost_at or self.index))
         if log is not None:
             log["reinit"] = "accepted"
-        self.stats["locked_frames"] += 1
-        return FrameResult(self.index, "REACQUIRED", new_box, self._confidence(quality), identity, quality,
-                           mask if self.keep_masks else None, search=log, events=["reacquired"])
+        return self._lock_again(frame, mask, new_box, quality, identity, emb, log, "detector")
 
     # --------------------------------------------------------------- report
     def summary(self) -> dict:

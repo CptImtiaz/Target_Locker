@@ -1,5 +1,5 @@
-"""Datasets: LaSOT (test split, 280 videos), LaSOT_ext (150 videos), UAV20L (20 long aerial videos)
-and a generic folder format.
+"""Datasets: LaSOT (training; test split 280 videos), LaSOT_ext (150 videos), the drone test sets UAV20L
+(20 long videos), VisDrone-SOT test-dev (35) and DTB70 (70), and a generic folder format.
 
 Expected layout after download (one folder per category, as on Hugging Face):
 
@@ -25,6 +25,7 @@ import numpy as np
 
 LASOT_REPO = "l-lt/LaSOT"
 LASOT_EXT_REPO = "l-lt/LaSOT-ext"
+DRONE_SETS = {"uav20l": 20, "visdrone": 35, "dtb70": 70}      # the test benchmarks and their number of videos
 LASOT_EXT_CATEGORIES = ("atv", "badminton", "cosplay", "dancingshoe", "footbag", "frisbee", "jianzi",
                         "lantern", "misc", "opossum", "paddle", "raccoon", "rhino", "skatingshoe", "wingsuit")
 
@@ -283,6 +284,40 @@ def uav20l(root) -> Dataset:
     return Dataset("UAV20L", names, load)
 
 
+# ------------------------------------------------------------ VisDrone-SOT, DTB70
+def visdrone(root) -> Dataset:
+    """VisDrone-SOT2019 test-dev: annotations/<name>.txt (x,y,w,h) and sequences/<name>/img0000001.jpg.
+
+    Every frame has a box, also when the target is hidden: there is no absence label."""
+    root = Path(root)
+    names = sorted(p.stem for p in (root / "annotations").glob("*.txt"))
+    if not names:
+        raise FileNotFoundError(f"VisDrone-SOT not found under {root} (need annotations/ and sequences/)")
+
+    def load(name):
+        paths = sorted((root / "sequences" / name).glob("*.jpg"))
+        return _build_sequence(name, "drone", FolderFrames(paths), (root / "annotations" / f"{name}.txt").read_text())
+    return Dataset("VisDrone-SOT", names, load)
+
+
+def dtb70(root) -> Dataset:
+    """DTB70 (Li and Yeung, AAAI 2017): DTB70/<name>/groundtruth_rect.txt and img/00001.jpg.
+
+    A row 0,0,0,0 means that the target is not in the picture."""
+    base = Path(root) / "DTB70"
+    names = sorted(p.parent.name for p in base.glob("*/groundtruth_rect.txt"))
+    if not names:
+        raise FileNotFoundError(f"DTB70 not found under {root} (need DTB70/<name>/groundtruth_rect.txt)")
+
+    def load(name):
+        seq = load_sequence_folder(base / name, re.sub(r"\d+$", "", name) or name)
+        seq.out_of_view = seq.out_of_view | (seq.gt[:, 2] <= 0) | (seq.gt[:, 3] <= 0)
+        seq.absent, seq.full_occlusion = seq.out_of_view.copy(), None        # one absence label
+        seq.attributes = derive_attributes(seq)
+        return seq
+    return Dataset("DTB70", names, load)
+
+
 def get_dataset(name: str, root, zip_dir=None) -> Dataset:
     key = name.lower().replace("-", "_")
     if key in ("lasot", "lasot_test"):
@@ -293,6 +328,10 @@ def get_dataset(name: str, root, zip_dir=None) -> Dataset:
         return lasot_ext(root, zip_dir)
     if key == "uav20l":
         return uav20l(root)
+    if key == "visdrone":
+        return visdrone(root)
+    if key == "dtb70":
+        return dtb70(root)
     return folder_dataset(root, name)
 
 
@@ -351,7 +390,7 @@ def extract_uav20l(zip_path: Path, root: Path) -> list[str]:
 def mini_protocol(names: list[str], per_category: int = 1) -> list[str]:
     """Deterministic stratified subset: the first ``per_category`` sequences of every category.
 
-    Names without a "-<number>" ending (UAV20L: bird1, group2, ...) have no categories and are all kept."""
+    Names without a "-<number>" ending (all drone sets: bird1, uav0000011_00000_s, ...) are all kept."""
     by_cat: dict[str, list[str]] = {}
     for n in names:
         by_cat.setdefault(n.rsplit("-", 1)[0], []).append(n)

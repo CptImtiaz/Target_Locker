@@ -17,17 +17,18 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from target_locker.experiments import load_experiments  # noqa: E402
+from target_locker.data import DRONE_SETS  # noqa: E402
+from target_locker.experiments import by_tracker, load_experiments  # noqa: E402
 from target_locker.runner import drop_outdated  # noqa: E402
 
-DATASETS = ("uav20l", "lasot_ext", "lasot")                          # small ones first
+DATASETS = tuple(DRONE_SETS)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--artifacts", required=True)
     ap.add_argument("--results", required=True)
-    ap.add_argument("--data-root", required=True, help="folder with uav20l/, lasot_ext/, lasot/")
+    ap.add_argument("--data-root", required=True, help="folder with uav20l/, visdrone/, dtb70/")
     ap.add_argument("--log-dir", required=True)
     ap.add_argument("--gpus", type=int, default=None, help="default: all visible GPUs")
     ap.add_argument("--protocol", default="mini")
@@ -51,7 +52,7 @@ def main():
     def late():
         return args.deadline is not None and time.time() > args.deadline
 
-    def worker(gpu, group, sub):
+    def worker(gpu, group, sub, names):
         env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu), PYTHONUNBUFFERED="1", TOKENIZERS_PARALLELISM="false")
         for ds in DATASETS:
             if stopping.is_set() or late():
@@ -63,6 +64,8 @@ def main():
             cmd += ["--tracker", group[len("external_"):]] if external else ["--group", group, "--artifacts", args.artifacts]
             if args.deadline is not None:
                 cmd += ["--deadline", f"{args.deadline:.0f}"]
+            if names:
+                cmd += ["--variants", *names]
             with open(logs / f"gpu{gpu}.log", "a") as log:
                 procs[gpu] = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT)
                 code = procs[gpu].wait()
@@ -78,13 +81,16 @@ def main():
             print(f"   GPU {g}: {lines[-1][:150] if lines else 'loading the models'}", flush=True)
 
     try:
-        others = [(f"external_{t}", 1) for t in load_experiments()["external"]]
-        for group, sub in [("main", 1), *others, ("ablation_core", args.ablation_subsample)]:
+        exp = load_experiments()
+        steps = [("main", 1, names) for names in by_tracker("main", exp).values()]
+        steps += [(f"external_{t}", 1, None) for t in exp["external"]]
+        steps += [("ablation_core", args.ablation_subsample, names) for names in by_tracker("ablation_core", exp).values()]
+        if not late():                                 # once, before both GPUs need the published code
+            subprocess.run([sys.executable, args.external_runner, "--download"])
+        for group, sub, names in steps:
             if late():
                 break
-            if (group, sub) in others[:1]:              # once, before both GPUs need the code
-                subprocess.run([sys.executable, args.external_runner, "--download"])
-            threads = [threading.Thread(target=worker, args=(g, group, sub), daemon=True) for g in range(n)]
+            threads = [threading.Thread(target=worker, args=(g, group, sub, names), daemon=True) for g in range(n)]
             for t in threads:
                 t.start()
             shown = time.time()

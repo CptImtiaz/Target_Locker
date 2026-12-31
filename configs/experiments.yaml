@@ -2,6 +2,23 @@
 # Every variant = base config (configs/default.yaml) + calibration (if the variant uses it) + overrides.
 # ${artifacts} is replaced by the training output folder (identity head, fusion models, calibration).
 
+# The method as tested: below every Target Locker variant, not below sam2_only.
+# Chosen on LaSOT training clips (never on test videos).
+method:
+  paths: {tracker: dam4sam}                 # DAM4SAM-T (published code) follows the target frame by frame
+  search:
+    keep_sam2: true                         # it keeps running during a search
+    show_unconfirmed: true                  # and its box is reported with confidence < 0.5,
+    show_level: -0.25                       # unless its identity is clearly low
+    zoom_below: 0.1                         # small targets: also search an enlarged crop
+    extra_prompt: object
+  fusion: {distractor_margin: 0.1}
+  views:                                    # a second DAM4SAM-T on an enlarged window that follows the target (twoview.py)
+    enabled: true
+    repair_after: 10                        # both views on different objects for 10 frames: restart the wrong one
+    motion: 0.2                             # weight of the motion prediction when the views disagree
+    full_every: 3                           # easy frames: whole-frame view only every 3rd frame
+
 trained: &trained
   paths:
     identity_head: ${artifacts}/identity_head.pt
@@ -14,7 +31,7 @@ main:
   sam2_only:
     local: {use_verification: false, use_geometry_validator: false}
     search: {use_reacquisition: false}
-  # Proposed: trained identity head + learned, calibrated fusion
+  # Proposed: "method" above + trained identity head + learned, calibrated fusion
   target_locker: *trained
 
 # Published trackers run with their own code and the same SAM 2.1-Tiny weights (scripts/run_external.py).
@@ -57,8 +74,9 @@ ablation:
   gate_k3:
     <<: *trained
     decision: {confirmations: 3}
-  no_geometry_validator:
+  no_geometry_validator:                    # compare with one_view (not used with two views)
     <<: *trained
+    views: {enabled: false}
     local: {use_geometry_validator: false}
   no_camera_compensation:
     <<: *trained
@@ -69,10 +87,37 @@ ablation:
   no_reacquisition:
     <<: *trained
     search: {use_reacquisition: false}
+  sam2_tracker:                             # plain SAM2.1-T as the inner tracker
+    <<: *trained
+    paths: {identity_head: "${artifacts}/identity_head.pt", fusion_model: "${artifacts}/fusion.pt", calibration: "${artifacts}/calibration.json", tracker: sam2}
+    views: {enabled: false}
+  one_view:                                 # without the enlarged second view
+    <<: *trained
+    views: {enabled: false}
+  no_repair:
+    <<: *trained
+    views: {repair_after: 0}
+  no_motion_check:
+    <<: *trained
+    views: {motion: 0.0}
+  both_views_every_frame:                   # without the speed-up
+    <<: *trained
+    views: {full_every: 1}
+  # These two parts act only with one view: compare them with one_view.
+  no_unconfirmed_box:
+    <<: *trained
+    views: {enabled: false}
+    search: {show_unconfirmed: false}
+  no_zoom:
+    <<: *trained
+    search: {zoom_below: 0.0, extra_prompt: ""}
+  tracker_stops_in_search:
+    <<: *trained
+    search: {keep_sam2: false}
+    views: {enabled: false}
 
 # The most informative ablations, for a limited GPU budget (e.g. 30 h).
-ablation_core: [full, no_identity_head, heuristic_fusion, no_distractor_memory, no_abstention,
-                no_motion_cue, untrusted_memory_updates]
+ablation_core: [full, sam2_tracker, one_view, no_repair, no_identity_head, heuristic_fusion, no_abstention]
 
 sensitivity:
   # one parameter at a time around target_locker; values applied AFTER calibration

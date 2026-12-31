@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from target_locker.experiments import REPO, base_config  # noqa: E402
+from target_locker.experiments import REPO, base_config, variants  # noqa: E402
 
 
 def main():
@@ -24,7 +24,7 @@ def main():
     from target_locker.explain import expected_cost_per_frame, flops_per_call, parameter_table
     from target_locker.heads import FusionModel, IdentityHead
 
-    cfg = base_config()
+    cfg = variants("main", base_config(), str(Path(args.artifacts).resolve()))["target_locker"]
     seg, emb, det, _ = build_backends(cfg, REPO)
     art = Path(args.artifacts)
     head = IdentityHead.load(art / "identity_head.pt") if (art / "identity_head.pt").exists() else None

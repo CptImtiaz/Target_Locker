@@ -64,7 +64,8 @@ def part_times(seg, frames):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--data-root", required=True, help="LaSOT test videos")
+    ap.add_argument("--data-root", required=True, help="folder of the dataset")
+    ap.add_argument("--dataset", default="lasot")
     ap.add_argument("--out", required=True)
     ap.add_argument("--frames", type=int, default=60)
     ap.add_argument("--min-iou", type=float, default=0.9)
@@ -73,7 +74,7 @@ def main():
     import torch
     from target_locker.backends import SAM2Segmenter
     cfg = base_config(str(REPO / "configs" / "default.yaml"), [])
-    ds = data.get_dataset("lasot", args.data_root)
+    ds = data.get_dataset(args.dataset, args.data_root)
     seq = ds.load(data.mini_protocol(ds.names, 1)[0])
     n = min(args.frames, len(seq))
     seg = SAM2Segmenter(cfg, REPO)

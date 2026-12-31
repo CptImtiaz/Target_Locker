@@ -158,5 +158,37 @@ class TestReportOrder(unittest.TestCase):
         self.assertEqual(display("external_samurai_t"), "SAMURAI-T")
 
 
+class TestDam4SamSegmenter(unittest.TestCase):
+    """The adapter between DAM4SAM's published tracker and Target Locker (the network itself is not needed)."""
+
+    def test_box_masks_and_stop(self):
+        import types
+        import torch
+        from target_locker.backends import Timer
+        seg = object.__new__(ex.Dam4SamSegmenter)
+        calls = []
+
+        def initialize(img, mask, bbox):
+            calls.append((img.size, mask, bbox))
+            seg.logits = torch.full((1, 1, 40, 60), -9.0)
+            seg.logits[0, 0, 5:15, 10:30] = 9.0
+
+        def track(img):
+            seg.trk.frame_index += 1
+            seg.logits = torch.full((1, 1, 40, 60), -9.0)
+        seg.trk = types.SimpleNamespace(initialize=initialize, track=track, frame_index=0, inference_state={"a": 1})
+        seg.timer, seg.device, seg.logits = Timer(), "cpu", None
+        frame = np.zeros((40, 60, 3), np.uint8)
+        mask, q = seg.start(frame, bbox=(10, 5, 30, 15))
+        self.assertEqual(calls, [((60, 40), None, [10.0, 5.0, 20.0, 10.0])])
+        self.assertEqual((mask.shape, int(mask.sum())), ((40, 60), 200))
+        self.assertGreater(q, 0.99)
+        mask, q = seg.track(frame)
+        self.assertEqual((int(mask.sum()), q), (0, 0.0))
+        self.assertRaises(ValueError, seg.start, frame, None, (3, 3))
+        seg.stop()
+        self.assertEqual(seg.trk.inference_state, {})
+
+
 if __name__ == "__main__":
     unittest.main()
