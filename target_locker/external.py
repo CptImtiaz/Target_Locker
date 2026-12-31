@@ -262,6 +262,11 @@ class Dam4SamSegmenter:
             return out
         self.p.propagate_in_video, self.p.add_new_mask = keep, keep_first
 
+    def features(self):
+        """(feature maps, mask logits) of the last frame, for boxhead.region_features."""
+        (_, out), = self.trk.inference_state["cached_features"].values()
+        return out["backbone_fpn"], self.logits
+
     def second(self):
         """Another tracker of the same kind with its own memory."""
         if self._second is None:

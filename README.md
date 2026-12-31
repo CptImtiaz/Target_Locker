@@ -108,7 +108,7 @@ The report folder then holds `summary.md`, `tables/` (CSV, Markdown, LaTeX `book
 
 ## 4. Experimental protocol
 
-**Datasets.** Training uses LaSOT *training* videos only. The test uses 125 drone videos, all of them:
+**Datasets.** The identity head and the fusion are trained on LaSOT *training* videos only; the box correction also uses the VisDrone-SOT *training* videos. The test uses 125 drone videos, all of them:
 
 | Test set | Videos | Frames | Labelled returns of the target | Download |
 |---|---|---|---|---|
@@ -128,22 +128,30 @@ The loss rule was revised after a first run on 5 UAV20L videos (bike1, bird1, ca
 
 **Mini protocol.** One video per category for LaSOT and LaSOT_ext, whose loaders are kept. It keeps every drone video.
 
-**Method version 4** (called "version 10" in the test notebooks). Target Locker runs the published DAM4SAM-T code twice:
-on the whole frame and on an enlarged window that follows the target (`target_locker/twoview.py`). The trained identity
-head and the target's motion decide when the two views disagree, a view that stays on the wrong object is restarted, and
-the detector with the trained fusion searches when the target is lost. The settings are under `method:` in
-`configs/experiments.yaml`. Papers must cite DAM4SAM and compare with DAM4SAM-T alone.
+**Method version 5** (called "version 12" in the test notebooks). Target Locker runs the published DAM4SAM-T code and
+corrects its box (`target_locker/boxhead.py`, `weights/box_head.pt`). A mask box ends exactly at the object, while
+annotated boxes are often looser. The given first box shows by how much, and the correction applies about half of that
+difference in every frame. It has eight learned numbers, trained on VisDrone-SOT *training* and LaSOT *training* videos
+(`notebooks/Kaggle_Box_Correction_Training.ipynb`) and checked on videos used for neither training nor choosing: mean
+overlap 0.624 -> 0.697 on the 11 VisDrone validation videos and 0.836 -> 0.837 on 40 LaSOT videos. The SigLIP2 identity
+check can hide a doubtful box. The enlarged second view and the detector search (Grounding DINO, trained fusion, memory)
+are switched off, because they gave no gain so far; the ablation `with_search` switches them on.
 
-Quick check on 10 short drone clips (4,284 frames; not the final test). Version 4 is the best Target Locker so far, but
-it does **not** beat DAM4SAM-T alone yet:
+Quick check on 10 short drone clips (4,284 frames; not the final test):
 
 | Method | AUC | F-score | Found again | Box while absent | FPS (T4) |
 |---|---|---|---|---|---|
 | SAM2.1-T | 70.7 | 73.6 | 5/8 | 31.0% | 5.6 |
 | SAMURAI-T | 74.4 | 74.8 | 7/8 | 33.8% | 4.9 |
-| DAM4SAM-T | **76.1** | **77.0** | 7/8 | **25.6%** | 5.5 |
-| Target Locker, method version 3 | 75.3 | 75.6 | 7/8 | 47.4% | 4.9 |
+| DAM4SAM-T | 76.1 | 77.0 | 7/8 | 25.6% | 5.5 |
 | Target Locker, method version 4 | 75.4 | 75.8 | 7/8 | 31.6% | 3.8 |
+| Target Locker, method version 5 | **77.0** | **77.8** | 7/8 | **24.6%** | 5.1 |
+
+AUC per dataset against DAM4SAM-T: VisDrone-SOT 76.7 against 71.3, UAV20L 74.8 against 75.5, DTB70 78.8 against 80.1. The
+gain comes from VisDrone only, and with 10 clips the average difference is not statistically certain. These clips belong
+to the final test videos and were used to find weaknesses of earlier versions; report this. Papers must cite DAM4SAM,
+report that the correction was trained on VisDrone-SOT too, and compare with DAM4SAM-T alone and with DAM4SAM-T plus the
+same correction (`no_identity_check`).
 
 **Variants (`configs/experiments.yaml`).**
 

@@ -11,12 +11,16 @@ it: nothing is initialised again on a guess.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
 from .geometry import bbox_from_mask, iou_xyxy
 from .identity import IdentityModel, crop_box
 from .memory import ObjectMemory
 from .tracker import FrameResult, TargetLocker
+
+REPO = Path(__file__).resolve().parents[1]
 
 
 class Window:
@@ -90,6 +94,11 @@ class TwoViewLocker(TargetLocker):
             from .viewhead import ViewHead
             head = ViewHead.load(cfg.views.head, cfg.runtime.device)
             self.low, self.trust = head.low, head.trust
+        self.box_head = None
+        if cfg.views.box_head:
+            from .boxhead import BoxHead
+            path = Path(cfg.views.box_head)                    # relative paths start at the repository
+            self.box_head = BoxHead.load(path if path.is_absolute() else REPO / path, cfg.runtime.device)
         self.check = None if head is None else IdentityModel(embedder, head, lt.anchor_weight, lt.gallery_size, self.trust)
         super().__init__(cfg, segmenter, embedder, *a, **k)
 
@@ -130,8 +139,32 @@ class TwoViewLocker(TargetLocker):
         self.zoom = None                       # the window, None while the target is too large for one
         self.lead, self.lead_sum = "zoom", 0.0  # which view is believed while they disagree
         self.weak = self.hold = 0
+        self.first = {}                        # box head: what each view saw in frame 0
         self.trace = []                        # per frame: both boxes, the chosen view, identity, window
-        self.stats.update(agree=0, disagree=0, only_full=0, only_zoom=0, neither=0, window_moves=0, hidden=0, repairs=0, full_skipped=0)
+        self.stats.update(agree=0, disagree=0, only_full=0, only_zoom=0, neither=0, window_moves=0, hidden=0, repairs=0, gone=0, full_skipped=0)
+
+    def _first_look(self, view, box, given, hw):
+        """Frame 0 shows how the given box differs from the box of the mask."""
+        if self.box_head is None or box is None:
+            return
+        from .boxhead import delta, region_features
+        seg = self.seg if view == "full" else self.seg.second()
+        self.first[view] = region_features(*seg.features(), box, hw), delta(box, given)
+
+    def _refined(self, view, box, raw):
+        """(corrected box in the unscaled frame, probability that the target is there); (None, None) without a box head."""
+        if self.box_head is None or view not in self.first:
+            return None, None
+        from .boxhead import region_features
+        h, w = raw.shape[:2]
+        if view == "full":
+            seg, hw, b = self.seg, (h, w), box
+        else:
+            seg, hw, b = self.seg.second(), self.zoom.out[::-1], self.zoom.to_window(box)
+        b, present = self.box_head.refine(*self.first[view], region_features(*seg.features(), b, hw), b)
+        b = b if view == "full" else self.zoom.to_frame(b)
+        b = min(max(b[0], 0.0), w - 1.0), min(max(b[1], 0.0), h - 1.0), max(min(b[2], float(w)), 1.0), max(min(b[3], float(h)), 1.0)
+        return (b if b[2] - b[0] >= 1 and b[3] - b[1] >= 1 else box), present
 
     def _raw(self, frame):
         raw, self.native = (frame if self.native is None else self.native), None
@@ -153,8 +186,12 @@ class TwoViewLocker(TargetLocker):
             return
         win.start(box)
         image = win.crop(raw)
-        self.seg.second().start(image, bbox=win.to_window(box))
+        mask, _ = self.seg.second().start(image, bbox=win.to_window(box))
         self.zoom = win
+        if self.index == 0:
+            self._first_look("zoom", bbox_from_mask(mask), win.to_window(box), image.shape[:2])
+        elif "zoom" not in self.first and "full" in self.first:
+            self.first["zoom"] = self.first["full"]
 
     def initialize(self, frame, bbox=None, point=None, description=""):
         native = self.native
@@ -166,7 +203,8 @@ class TwoViewLocker(TargetLocker):
         self.index = 0
         self.camera.update(frame)
         big = self._large(bbox)
-        self.seg.start(raw, bbox=big)
+        mask, _ = self.seg.start(raw, bbox=big)
+        self._first_look("full", bbox_from_mask(mask), big, raw.shape[:2])
         self._start_zoom(raw, big)
         self.initial_area = max(1, int((bbox[2] - bbox[0]) * (bbox[3] - bbox[1])))
         label = self.identity.initialize(frame, tuple(bbox), description)
@@ -270,9 +308,14 @@ class TwoViewLocker(TargetLocker):
                 self.zoom.centre(self._large(target))
                 self.hold = vc.hold
                 self.stats["window_moves"] += 1
+        better, present = (None, None) if pick is None else self._refined(pick, near if pick == "zoom" else full, raw)
+        if show and vc.hide_absent and present is not None and present < self.box_head.hide_below:
+            show = False
+            self.stats["gone"] += 1
         self.trace.append([self.index, *([None if b is None else [round(float(v), 1) for v in b] for b in (full, near)]), pick,
                            None if not checked else round(identity, 4), int(show),
-                           None if self.zoom is None else [round(float(v), 3) for v in (self.zoom.x, self.zoom.y, self.zoom.size)]])
+                           None if self.zoom is None else [round(float(v), 3) for v in (self.zoom.x, self.zoom.y, self.zoom.size)],
+                           None if better is None else [round(float(v), 1) for v in better], None if present is None else round(present, 4)])
         if vc.repair_after and self.apart >= vc.repair_after:
             self._repair(raw, pick, full, near, identity)
         self._aim(raw, pick, full, near, identity, both, moved is not None and target is not None)
@@ -281,7 +324,8 @@ class TwoViewLocker(TargetLocker):
         if show and not sure:
             conf = min(conf, 0.49)
         state = "REACQUIRED" if "reacquired" in events else self.state
-        return FrameResult(self.index, state, box if show else None, conf, identity, quality, search=log, events=events)
+        shown = box if better is None else self._small(better)  # the tracking above keeps using the uncorrected box
+        return FrameResult(self.index, state, shown if show else None, conf, identity, quality, search=log, events=events)
 
     def _observe_path(self, box):
         c = np.array([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]) - self.path._offset(self.camera.offset)

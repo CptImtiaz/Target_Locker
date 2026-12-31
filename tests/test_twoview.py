@@ -227,5 +227,39 @@ class TestTwoViews(unittest.TestCase):
         self.assertEqual(r.state, "LOCKED")
 
 
+class BoxHeadTest(unittest.TestCase):
+    """The box head as an untrained network: it copies half of the difference seen in frame 0."""
+
+    def run_it(self, hide=0.0, **kw):
+        import tempfile
+        import torch
+        from target_locker.boxhead import BoxHead
+        with tempfile.TemporaryDirectory() as d:
+            head = BoxHead()
+            head.hide_below = hide
+            head.save(f"{d}/b.pt")
+            t, _, _ = make(**{"views.box_head": f"{d}/b.pt", "views.hide_absent": True, "runtime.device": "cpu", **kw})
+        maps = [torch.zeros(1, c, s, s) for c, s in ((32, 256), (64, 128), (256, 64))]
+        for seg in (t.seg, t.seg.second()):
+            seg.features = lambda: (maps, torch.zeros(1, 1, H, W))
+        t.native = frame((100, 100, 40))
+        t.initialize(frame((100, 100, 40)), bbox=(92, 92, 148, 148))          # looser than the 40-pixel object
+        t.native = frame((104, 100, 40))
+        return t, t.step(frame((104, 100, 40)))
+
+    def test_reported_box_becomes_looser(self):
+        for kw in ({"views.window": 5.0}, {"views.max_window": 0.0}):         # with and without the second view
+            t, r = self.run_it(**kw)
+            self.assertEqual(t.zoom is None, "views.max_window" in kw)
+            half = 40 * np.sqrt(56 / 40) / 2
+            np.testing.assert_allclose(r.bbox, (124 - half, 120 - half, 124 + half, 120 + half), atol=1.0)
+            self.assertLess(t.last_seen[0][2] - t.last_seen[0][0], 43)          # the tracking itself is unchanged
+
+    def test_hides_a_target_that_is_gone(self):
+        t, r = self.run_it(hide=1.1)                                            # above every probability
+        self.assertIsNone(r.bbox)
+        self.assertEqual(t.stats["gone"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

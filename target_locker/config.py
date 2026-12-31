@@ -142,6 +142,8 @@ class Views:
     repair_after: int = 0                 # restart the wrong view after this many frames of disagreement (0 = never)
     full_every: int = 1                   # while all is well, use the whole-frame view only in every n-th frame
     head: str | None = None               # identity head for tracked boxes, trained on small and blurred crops (viewhead.py)
+    box_head: str | None = None           # corrects the reported box and says whether the target is there (boxhead.py)
+    hide_absent: bool = False             # no box when the box head says the target is not there
 
 
 @dataclass

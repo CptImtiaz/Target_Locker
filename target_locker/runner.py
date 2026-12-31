@@ -27,8 +27,9 @@ from .geometry import xywh_to_xyxy, xyxy_to_xywh
 # Raise this when the tracking method changes, so that older Target Locker results are run again.
 # 1: first version; 2: a loss needs two signs (tracker._step_locked);
 # 3: DAM4SAM-T as inner tracker, which keeps running and is reported during a search (experiments.yaml: method);
-# 4: a second DAM4SAM-T on an enlarged window that follows the target (twoview.py).
-METHOD_VERSION = 4
+# 4: a second DAM4SAM-T on an enlarged window that follows the target (twoview.py);
+# 5: one DAM4SAM-T view with a learned correction of the reported box (boxhead.py).
+METHOD_VERSION = 5
 
 
 def drop_outdated(runs_dir: Path) -> int:
