@@ -1,4 +1,4 @@
-"""Builds notebooks/New_Tracker.ipynb with the code inside. Run from the repository root."""
+"""Builds notebooks/New_Tracker_V2.ipynb with the code inside. Run from the repository root."""
 import json,base64,io,zipfile
 from pathlib import Path
 b=io.BytesIO()
@@ -6,22 +6,23 @@ with zipfile.ZipFile(b,'w',zipfile.ZIP_DEFLATED) as z:
     for p in sorted(Path('tl2').iterdir()):
         if p.suffix in ('.py','.pt'): z.write(p,f'tl2/{p.name}')
 CODE=base64.b64encode(b.getvalue()).decode()
-clips=json.load(open('clips/recovery_clips.json'))+json.load(open('clips/uavdt_clips.json'))
+clips=json.load(open('clips/recovery_clips.json'))+json.load(open('clips/uavdt_clips.json'))+json.load(open('clips/long_clips.json'))
 for c in clips: c.setdefault('length',0)
-small=[c['video'] for c in json.load(open('clips/small_clips.json'))]
-md='''# New tracker: DAM4SAM-T + trained re-detector, identity check and presence score
+small=[c['video'] for c in json.load(open('clips/small_clips.json'))+json.load(open('clips/long_clips.json'))]
+md='''# New tracker, version 2: search with an enlarged memory and a cleaner lookalike memory
 
-1. **Train** the new parts on LaSOT and VisDrone *training* videos (SAM 2 stays frozen). No test clip is used.
-2. **Small test** on 14 clips: 6 LaSOT (32 returns), 3 VisDrone, 5 UAVDT (all vehicles are labelled there, so switches to lookalikes can be counted). Set `SMALL_TEST = False` for all 54 clips.
-   Parts are added one by one: trained parts, camera motion, stacked pictures, enlarged crop.
-3. **Report** all metrics against DAM4SAM-T, with the statistics.
+**No training.** The trained parts (`head.pt`) come from GitHub.
 
-Settings: **GPU T4 x2**, **Internet on**, then *Run all*. If it stops, press *Run all* again in the same session: finished parts are kept.'''
+1. **Small test** on 26 clips (about 10,400 pictures): the 14 clips of the first test, and 12 new LaSOT clips with absences of 100 to 465 pictures. None was used for training. The 14 old clips guided the design of version 2, so the 12 new ones are the fairer test.
+   Order: DAM4SAM-T, version 1, then version 2 with one new part more each time (clean lookalike memory, memory search, second look). Set `SMALL_TEST = False` for all 66 clips.
+2. **Report** all metrics against DAM4SAM-T, with the statistics. A return only counts as found *before the target disappears again*. DAM4SAM-T runs in 16-bit like our versions, so the speeds can be compared.
+
+Settings: **GPU T4 x2**, **Internet on**, then *Save Version*, *Save & Run All (Commit)*. The results are then kept in the Output tab.'''
 c1=f'''# ---------------- 1. setup ----------------
 import base64, io, json, os, shutil, subprocess, sys, threading, time, zipfile
 from pathlib import Path
 MINUTES = 90                                   # training time
-SMALL_TEST = True                              # False: all 54 clips
+SMALL_TEST = True                              # False: all 66 clips
 START = time.time()
 W = (Path('/kaggle/temp') if Path('/kaggle/temp').exists() else Path('/tmp'))/'tl3'
 OUT = Path('/kaggle/working') if Path('/kaggle/working').exists() else W/'out'
@@ -59,12 +60,17 @@ with ThreadPoolExecutor(6) as pool: ok = list(pool.map(get, CLIPS))
 USED = [c for c, k in zip(CLIPS, ok) if k]; (W/'clips.json').write_text(json.dumps(USED))
 print(f'{len(USED)} of {len(CLIPS)} test clips ready, {(time.time() - START) / 60:.1f} min', flush=True)
 if len(USED) < 0.8 * len(CLIPS): raise RuntimeError('too few test clips could be downloaded. Run this cell again.')
-OLD = next((p for p in Path('/kaggle/input').rglob('head.pt')), None) if Path('/kaggle/input').exists() else None   # already trained in an earlier run
-if OLD: print('the trained head from the input is used, no training:', OLD)
+OLD = next((p for p in Path('/kaggle/input').rglob('head.pt')), None) if Path('/kaggle/input').exists() else None   # an own head.pt can be added as input
+if not OLD:                                    # the head trained before
+    import hashlib, requests
+    r = requests.get('https://raw.githubusercontent.com/CptImtiaz/Target_Locker/b67bd94/weights/head.pt', timeout=120); r.raise_for_status()
+    assert hashlib.sha256(r.content).hexdigest() == '91bfec84cb5c3ae821becacbb15d50c80df440d4ca686bfa17d706ac8110f108'
+    OLD = W/'head_trained.pt'; OLD.write_bytes(r.content)
+print('trained head ready, no training:', OLD)
 info = [] if OLD else fetch.get_training(W/'train', EXCLUDE, train_names)
 if info: print(f"{len(info)} training videos ({sum(i['kind'] == 'visdrone' for i in info)} VisDrone), {sum(len(i['frames']) for i in info)} pictures, {(time.time() - START) / 60:.1f} min")
 if not OLD and len(info) < 300: raise RuntimeError('too few training videos could be downloaded. Run this cell again.')'''
-c3='''# ---------------- 3. training (only the new parts; SAM 2 is frozen) ----------------
+c3='''# ---------------- 3. the trained head, and a short check ----------------
 HEAD = OUT/'head.pt'
 if OLD: shutil.copy(OLD, HEAD); (W/'trained').touch()
 def stream(cmd, gpus=None, show=lambda l: print(l, end='', flush=True)):
@@ -82,12 +88,20 @@ if not (W/'trained').exists():
                    '--checkpoint', CK, '--out', HEAD, '--minutes', MINUTES], show=lambda l: print(l, end='', flush=True) if l.startswith(('step', 'CHECK', 'FINAL', 'limits', 'going', 'Traceback')) or 'videos to train' in l or 'Error' in l else None)
     if not good: raise RuntimeError('training stopped, see above. Running this cell again goes on from the last saved step.')
     (W/'trained').touch()
-print(f'trained: {HEAD}, {(time.time() - START) / 60:.0f} min')'''
-c4='''# ---------------- 4. test: base, then one new part more each time ----------------
-ORDER = ['dam4sam', 'full', 'camera', 'stack', 'crop']
+print(f'trained: {HEAD}, {(time.time() - START) / 60:.0f} min')
+# short GPU check of version 2, so that a problem shows before the long test
+T0 = W/'check'; shutil.rmtree(T0, ignore_errors=True); T0.mkdir(); (T0/'data').symlink_to(W/'data')
+long = [c for c in USED if c['dataset'] == 'lasot' and c['video'] in ('kangaroo-16', 'robot-12', 'hand-14', 'pool-2')][:1] or USED[:1]
+(T0/'clips.json').write_text(json.dumps(long))
+if not stream([sys.executable, '-m', 'tl2.run', '--name', 'v2', '--work', T0, '--code', W/'dam4sam', '--checkpoint', CK, '--head', HEAD, '--frames', 130], 0, lambda l: print(l, end='', flush=True) if l.startswith(('[', 'FAILED')) else None):
+    raise RuntimeError('the short check failed. Please send me the text above.')
+done = json.loads(next((T0/'runs').rglob('*.json')).read_text())
+print('SHORT CHECK OK:', {k: done[k] for k in ('fps', 'losses', 'zoom_searches', 'zoom_found', 'restarts', 'trials')}, flush=True)'''
+c4='''# ---------------- 4. test: base, version 1, then version 2 with one new part more each time ----------------
+ORDER = ['dam4sam', 'full', 'v2_memory', 'v2_search', 'v2']
 import numpy as np, pandas as pd
 ONCE = threading.Lock()
-KEY = [('1 Overall', 'AUC'), ('4 Long-term', 'F-score'), ('2 Re-acquiring', 'Delay (s), mean'), ('2 Re-acquiring', 'RSR %'), ('2 Re-acquiring', 'False re-acquisitions %'),
+KEY = [('1 Overall', 'AUC'), ('4 Long-term', 'F-score'), ('2 Re-acquiring', 'Long-absence RSR %'), ('2 Re-acquiring', 'Delay (s), mean'), ('2 Re-acquiring', 'RSR %'), ('2 Re-acquiring', 'False re-acquisitions %'),
        ('3 Lookalikes', 'Switches to lookalikes (UAVDT)'), ('3 Lookalikes', 'Wrong object frames per 1000'), ('5 Size', 'AUC under 16 px'), ('6 Cost', 'FPS')]
 def short(methods, title):
     r = report.collect(W, USED, methods, tests.load_clip); n = len(next(iter(r.values())))
@@ -116,7 +130,7 @@ for m in ORDER:
 c5='''# ---------------- 5. all results ----------------
 from IPython.display import display
 pd.set_option('display.width', 200); pd.set_option('display.max_columns', 20)
-READY = [m for m in ['dam4sam', 'full', 'camera', 'stack', 'crop'] if (W/'runs'/m).exists()]
+READY = [m for m in ['dam4sam', 'full', 'v2_memory', 'v2_search', 'v2'] if (W/'runs'/m).exists()]
 def full_table(clips, title):
     r = report.collect(W, clips, READY, tests.load_clip); n = len(next(iter(r.values())))
     if not n: return None
@@ -133,7 +147,7 @@ if len(READY) >= 3:
         f = report.friedman(R, name); print(f"Friedman test, {name}: p = {f['p']:.4f}"); fig = report.cd_diagram(f, OUT/f'critical_difference_{name}.png', name)
         if fig: display(fig)
 blob = torch.load(HEAD, map_location='cpu', weights_only=False); print('\\nIdentity check on unseen training videos:', {k: v if v is None else round(v, 1) for k, v in blob['report'].items()})
-INSIDE = {report.NAMES[m]: pd.DataFrame([{k: v for k, v in e['meta'].items() if k in ('losses', 'restarts', 'undone', 'rejected', 'looks_back', 'back_same', 'back_other', 'switched_back', 'jumps_checked', 'crop_found', 'boxes_refined')} for e in R[m].values()]).sum() for m in READY if m != 'dam4sam'}
+INSIDE = {report.NAMES[m]: pd.DataFrame([{k: v for k, v in e['meta'].items() if k in ('losses', 'restarts', 'undone', 'rejected', 'looks_back', 'back_same', 'back_other', 'switched_back', 'jumps_checked', 'zoom_searches', 'zoom_found', 'released', 'trials', 'trials_moved', 'zoom_doubt')} for e in R[m].values()]).sum() for m in READY if m != 'dam4sam'}
 print('\\nWhat the new parts did (number of times)'); display(pd.DataFrame(INSIDE))
 B = 'DAM4SAM-T (base)'
 for m in READY[1:]:
@@ -146,4 +160,4 @@ cells=[{'cell_type':'markdown','metadata':{},'source':md}]+[{'cell_type':'code',
 import ast
 for c in cells[1:]: ast.parse(c['source'])
 t=json.dumps({'cells':cells,'metadata':{'kernelspec':{'display_name':'Python 3','language':'python','name':'python3'}},'nbformat':4,'nbformat_minor':4})
-assert 'KGAT' not in t; open('notebooks/New_Tracker.ipynb','w').write(t); print(len(t))
+assert 'KGAT' not in t; open('notebooks/New_Tracker_V2.ipynb','w').write(t); print(len(t))

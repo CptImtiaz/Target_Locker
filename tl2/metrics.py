@@ -129,8 +129,10 @@ def evaluate_sequence(gt, absent, pred, conf=None, state=None, searches=None, fp
     for s, e in _runs(absent):
         if e - s < p.min_absence or e >= n or s == 0:
             continue
-        hits = np.nonzero(iou[e:min(n, e + window + 1)] >= p.iou_correct)[0]
-        rec = {"start": s, "reappear": e, "length": e - s,
+        leaves = np.flatnonzero(absent[e:])                # found only counts before the target disappears again
+        stay = e + int(leaves[0]) if len(leaves) else n
+        hits = np.nonzero(iou[e:min(stay, e + window + 1)] >= p.iou_correct)[0]
+        rec = {"start": s, "reappear": e, "length": e - s, "stay": stay,
                "success": bool(len(hits)), "delay": int(hits[0]) if len(hits) else None}
         events.append(rec)
         if e - s >= p.long_absence:
@@ -148,7 +150,7 @@ def evaluate_sequence(gt, absent, pred, conf=None, state=None, searches=None, fp
     # finds only the easy ones. Wrong: after the target is back, the tracker stays on another object first.
     off = present & (~visible | (iou < p.iou_wrong))
     for ev in events:
-        end = ev["reappear"] + ev["delay"] if ev["success"] else min(n, ev["reappear"] + window + 1)
+        end = ev["reappear"] + ev["delay"] if ev["success"] else min(ev["stay"], ev["reappear"] + window + 1)
         ev["delay_s"] = ev["delay"] / fps if ev["success"] else p.reacq_window_s
         ev["wrong"] = any(b - a >= p.stable_run for a, b in _runs(off[ev["reappear"]:end] & visible[ev["reappear"]:end]))
     res["reacq_delay_s"] = float(np.mean([ev["delay_s"] for ev in events])) if events else float("nan")

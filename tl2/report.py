@@ -11,7 +11,8 @@ import pandas as pd
 from . import data, metrics, stats
 
 NAMES = {"dam4sam": "DAM4SAM-T (base)", "search": "+ search", "search_check": "+ search + check", "full": "Trained parts", "camera": "+ camera motion",
-         "stack": "+ stacked pictures", "crop": "+ enlarged crop (all)"}
+         "stack": "+ stacked pictures", "crop": "+ enlarged crop (all)",
+         "v2_memory": "V2: clean lookalike memory", "v2_search": "V2: + memory search", "v2": "V2: + second look (all)"}
 SIZES = {"under 16 px": (0, 16), "16-32 px": (16, 32), "over 32 px": (32, 1e9)}
 HIGHER = {"AUC": True, "F-score": True, "Delay (s)": False, "Wrong object frames per 1000": False}
 CACHE = {}

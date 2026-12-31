@@ -19,17 +19,24 @@ class Base:
     def __init__(self, module, device):
         from .tracker import Tracker
         self.trk = module.DAM4SAMTracker("sam21pp-T"); self.p = Tracker._watch(self, self.trk); self.log = []
+        self.device = device
+
+    def _cast(self):                                       # 16-bit, as in the published run scripts and in our versions
+        import torch
+        return torch.autocast("cuda", dtype=torch.float16, enabled=self.device == "cuda")
 
     def start(self, rgb, box):
         from PIL import Image
         self.t, self.log = 0, []
-        self.trk.initialize(Image.fromarray(rgb), None, bbox=[box[0], box[1], box[2] - box[0], box[3] - box[1]])
+        with self._cast():
+            self.trk.initialize(Image.fromarray(rgb), None, bbox=[box[0], box[1], box[2] - box[0], box[3] - box[1]])
 
     def track(self, rgb):
         from PIL import Image
         from .tracker import Tracker, mask_box
         self.t += 1
-        self.trk.track(Image.fromarray(rgb))
+        with self._cast():
+            self.trk.track(Image.fromarray(rgb))
         if self.t % 32 == 0:
             Tracker._release(self)
         b, c = mask_box(self.trk.logits)
@@ -47,6 +54,10 @@ VERSIONS = {   # one part more each time
     "camera": {"camera": True},                            # the full model plus these
     "stack": {"camera": True, "stack": True},
     "crop": {"camera": True, "stack": True, "crop": True},
+    # version 2, one part more each time; every one also has the parts of "full"
+    "v2_memory": {"clean": True},
+    "v2_search": {"clean": True, "memory_search": True, "release": True},
+    "v2": {"clean": True, "memory_search": True, "release": True, "second_look": True},
 }
 
 

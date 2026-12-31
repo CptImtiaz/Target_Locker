@@ -40,6 +40,13 @@ class Settings:
     switch_run: int = 5                # frames in a row on a known lookalike before switching back
     max_gap_back: int = 120            # longest loss that can be looked back over
     steps_back: int = 14               # tracked pictures inside the gap (plus 6 before it)
+    memory_search: bool = False        # version 2: search with DAM4SAM's own memory, written from an enlarged look
+    clean: bool = False                # version 2: only clearly different objects are remembered as lookalikes
+    release: bool = False              # version 2: an object that was turned down is judged again
+    second_look: bool = False          # version 2: the enlarged memory also checks the target while tracking
+    zoom_score: float = 2.0            # presence score the enlarged memory needs for a restart (from 12 unused LaSOT training videos)
+    zoom_sure: float = 3.0             # and to step in while DAM4SAM-T is tracking something
+    trial: int = 60                    # frames after an unsure return in which the search goes on
     small: float = 40.0                # targets below this size (of 1024) are looked at enlarged
 
 
@@ -95,7 +102,7 @@ class Tracker:
         self.scale = np.array([SIZE / self.w, SIZE / self.h] * 2)
         self.t, self.lost, self.last_box, self.wait, self.bad, self.run_bad = 0, 0, None, [], None, 0
         self.probation, self.from_crop = 0, False
-        self.stats = dict.fromkeys(("losses", "searches", "restarts", "undone", "rejected", "looks_back", "back_same", "back_other", "switched_back", "gated", "jumps_checked", "crop_found", "boxes_refined"), 0)
+        self.stats = dict.fromkeys(("losses", "searches", "restarts", "undone", "rejected", "looks_back", "back_same", "back_other", "switched_back", "gated", "jumps_checked", "crop_found", "boxes_refined", "zoom_searches", "zoom_found", "zoom_doubt", "released", "trials", "trials_moved"), 0)
         self.log = []
         with torch.inference_mode(), self._cast():
             m = self.trk.initialize(Image.fromarray(rgb), None, bbox=[box[0], box[1], box[2] - box[0], box[3] - box[1]])["pred_mask"]
@@ -118,6 +125,16 @@ class Tracker:
         self.motion, self.old_heat, self.tile = Motion(), [], 0
         if self.s.camera or self.s.stack:
             self.motion.camera(rgb, b0); self.motion.at = np.array([(b0[0] + b0[2]) / 2, (b0[1] + b0[3]) / 2])
+        self.sure_own = deque(maxlen=30)                  # how similar the target usually is to its first look
+        self.turned = self.zoom_bad = self.trial = 0
+        self.zwait, self.zoom_box = [], None
+        self.zm = None
+        if self.s.memory_search or self.s.second_look:
+            from .zoom import ZoomMemory
+            with torch.inference_mode(), self._cast():
+                self.zm = ZoomMemory(self)
+                if self._size(b0) > 250 or not self.zm.add(self.zm.view(rgb, self.zm.centre(b0), b0), b0, True):
+                    self.zm = None
         self.zoom_q, self.refine = None, False
         if self.s.crop:
             with torch.inference_mode(), self._cast():
@@ -150,21 +167,23 @@ class Tracker:
 
     def _close_box(self, view, box):
         """Box of the object in the enlarged part, from the published mask decoder with ``box`` as the question."""
-        im, out, place = view
-        state, size = self.trk.inference_state, (self.trk.img_width, self.trk.img_height)
-        keep = state["cached_features"]
-        b = np.clip(self._into(box, place), 0, SIZE)
+        b = np.clip(self._into(box, view[2]), 0, SIZE)
         if min(b[2] - b[0], b[3] - b[1]) < 2:
             return None
+        got, _ = mask_box(torch.as_tensor(self._mask_in_view(view, b)).float() - 0.5)
+        return None if got is None else self._out(got, view[2])
+
+    def _mask_in_view(self, view, b):
+        im, out, _ = view
+        state, size = self.trk.inference_state, (self.trk.img_width, self.trk.img_height)
+        keep = state["cached_features"]
         try:
             state["cached_features"] = {0: (im, out)}
             self.trk.img_width = self.trk.img_height = SIZE
-            m = self.trk.estimate_mask_from_box([b[0], b[1], b[2] - b[0], b[3] - b[1]])
+            return self.trk.estimate_mask_from_box([b[0], b[1], b[2] - b[0], b[3] - b[1]])
         finally:
             state["cached_features"] = keep
             self.trk.img_width, self.trk.img_height = size
-        got, _ = mask_box(torch.as_tensor(m).float() - 0.5)
-        return None if got is None else self._out(got, place)
 
     def _start_crop(self, rgb, b0, box, mask):
         z = self._zoom(b0)
@@ -251,7 +270,12 @@ class Tracker:
         other = float((torch.stack(tuple(self.others)) @ v).max()) if self.others else -1.0
         return own, other
 
+    def _usual(self):
+        return float(np.median(self.sure_own)) if len(self.sure_own) >= 5 else 0.9
+
     def _add_other(self, v):
+        if self.s.clean and self._similar(v)[0] > self._usual() - 2 * self.s.margin:
+            return                                        # too much like the target: storing it would only block the target
         if float(self.first @ v) < 0.9 and (not self.others or float((torch.stack(tuple(self.others)) @ v).max()) < 0.95):
             self.others.append(v)
 
@@ -335,7 +359,7 @@ class Tracker:
     def _track(self, rgb, img):
         s, trk = self.s, self.trk
         self.t += 1
-        doubt = self.lost > 0 or self.probation > 0 or self.run_bad > 0
+        doubt = self.lost > 0 or self.probation > 0 or self.run_bad > 0 or self.zoom_bad > 0 or self.trial > 0
         if s.lookalikes and doubt:
             trk.last_added = max(trk.frame_index, 0)      # no entry in the long-term memory while in doubt
         self._remember(rgb, None)                         # its box is filled in at the end
@@ -376,13 +400,18 @@ class Tracker:
                 self.stats["jumps_checked"] += 1          # a sudden jump is questioned like a return after a loss
                 self.lost = s.short_gap
 
+        self.now = rgb                                    # used by the enlarged memory
         if cur is None:
             if self.lost == 0:
                 self.stats["losses"] += 1
             self.lost += 1
-            self.bad, self.run_bad, self.probation = None, 0, 0
+            self.bad, self.run_bad, self.probation, self.trial = None, 0, 0, 0
         elif self.lost:
+            gone = self.lost
+            self.recognised = False
             cur = self._returned(cur, v_cur, own, other, best)
+            if s.memory_search and self.zm and cur is not None and gone >= s.short_gap and not self.recognised:
+                self.trial = s.trial; self.stats["trials"] += 1; self.zwait = []
         elif self.probation:
             self.probation -= 1
             self.run_bad = self.run_bad + 1 if own < s.other else 0
@@ -391,7 +420,13 @@ class Tracker:
                 self.stats["undone"] += 1
         elif s.lookalikes:
             cur = self._switched(cur, v_cur, own, other, best)
+        if self.trial and cur is not None and self.lost == 0 and not self.probation:
+            cur = self._on_trial(cur, v_cur, expected)
+        elif s.second_look and self.zm and cur is not None and self.lost == 0 and not self.probation and not self.run_bad:
+            cur = self._second_look(cur, v_cur)
 
+        if cur is None and s.memory_search and self.zm:
+            cur = self._zoom_search(expected)
         if cur is None and s.search:
             cur = self._search(best, present)
         if cur is not None:
@@ -399,7 +434,14 @@ class Tracker:
                 box, conf = mask_box(self.trk.logits)
             if s.camera and self.lost == 0:
                 self.motion.seen(cur, expected)
-            sure = self.lost == 0 and not self.probation and not self.run_bad
+            sure = self.lost == 0 and not self.probation and not self.run_bad and not self.zoom_bad and not self.trial
+            if sure and s.clean and conf > 0.8 and iou(cur, self.last_box) > 0.3:
+                self.sure_own.append(own)
+                if own >= self._usual() - s.margin and self.others:   # what the sure target itself looks like is no lookalike
+                    keep = [o for o in self.others if float(o @ v_cur) < own - s.margin]
+                    if len(keep) < len(self.others):
+                        self.others = deque(keep, maxlen=self.others.maxlen)
+                        other = self._similar(v_cur)[1]
             if sure and conf > 0.8 and own >= s.same and own - other >= s.margin and present > s.present:
                 if self.t % 10 == 0:
                     self.seen.append(v_cur)
@@ -437,11 +479,22 @@ class Tracker:
             if own >= s.same and own - other >= s.margin:
                 self.lost, self.bad = 0, None
                 return cur
+            self.turned += 1
+            if s.release and ((self.turned % 5 == 0 and self._agrees(cur)) or (self.turned >= 15 and own >= s.other) or self.turned >= 45):
+                self.lost, self.bad = 0, None; self.stats["released"] += 1
+                return cur
             self.bad = cur; self.lost += 1; self._gate()
             return None
-        self.bad = None
+        self.bad, self.turned = None, 0
+        seen = self._agrees(cur) if s.release else None
+        if seen:                                          # the enlarged memory recognises it: no question needed
+            self.lost, self.recognised = 0, True
+            return cur
         wrong = (own < s.other or other - own > s.margin) and not (best and iou(best[0], cur) > 0.3)
-        unclear = not wrong and (own < s.same or own - other < s.margin)
+        odd = wrong
+        if s.release:                                     # after a long absence the target may look different: identity
+            wrong = wrong and seen is False               # alone is not enough, the enlarged memory must see nothing too
+        unclear = not wrong and (odd or own < s.same or own - other < s.margin)
         if unclear and s.look_back:
             found = self._look_back(cur)
             self.stats["back_same"] += found == "same"; self.stats["back_other"] += found == "other"
@@ -452,6 +505,84 @@ class Tracker:
             self._drop(cur); self.lost = lost
             return None
         self.lost = 0
+        return cur
+
+    # -------------------------------------------------- the enlarged memory (version 2)
+    def _agrees(self, cur):
+        """Does the enlarged memory see the target in this box? True, False (it sees nothing at all) or None (unclear)."""
+        if self.zm is None:
+            return None
+        b, score, _ = self.zm.look(self.zm.view(self.now, self.zm.centre(cur), cur))
+        return True if b is not None and score >= self.s.zoom_score and iou(b, cur) > 0.3 else False if score < 0 else None
+
+    def _zoom_search(self, expected):
+        """Look at one enlarged part per picture; restart when the same place is found twice in a row."""
+        s, zm = self.s, self.zm
+        self.stats["zoom_searches"] += 1
+        centre = zm.centre(self.zwait[-1]) if self.zwait else zm.places(self.last_box, self.lost, expected)
+        view = zm.view(self.now, centre, self.last_box)
+        b, score, conf = zm.look(view)
+        ratio = self._size(b) / max(self._size(self.last_box), 1.0) if b else 0
+        if b is None or score < s.zoom_score or not 0.3 < ratio < 3.3 or (self.bad is not None and iou(b, self.bad) > 0.3):
+            self.zwait = []
+            return None
+        self.zwait = self.zwait + [b] if self.zwait and near(self.zwait[-1], b) else [b]
+        if len(self.zwait) < s.confirm:
+            return None
+        self.zwait = []
+        if not self._restart(b):
+            return None
+        self.stats["restarts"] += 1; self.stats["zoom_found"] += 1
+        self.lost, self.bad, self.probation = 0, None, 10
+        return b
+
+    def _on_trial(self, cur, v, expected):
+        """DAM4SAM-T is back on an object nobody is sure about: search on, and move if a clearly better place is found."""
+        s, zm = self.s, self.zm
+        self.trial -= 1
+        k = s.trial - self.trial
+        if k % 10 == 0 and not self.zwait and self._agrees(cur):
+            self.trial = 0                                # recognised after all
+            return cur
+        if k % 2 and not self.zwait:
+            return cur
+        centre = zm.centre(self.zwait[-1]) if self.zwait else zm.places(cur, k + 2, expected)
+        b, score, _ = zm.look(zm.view(self.now, centre, cur))
+        if b is None or score < s.zoom_score or not 0.3 < self._size(b) / max(self._size(cur), 1.0) < 3.3:
+            self.zwait = []
+        elif near(b, cur, 0.6) or iou(b, cur) > 0.05 or self._inside(b, cur):
+            self.trial, self.zwait = 0, []                # the search leads to the same object
+        else:
+            self.zwait = self.zwait + [b] if self.zwait and near(self.zwait[-1], b) else [b]
+            if len(self.zwait) >= s.confirm:
+                self.zwait = []
+                _, here, _ = zm.look(zm.view(self.now, zm.centre(cur), cur))
+                if score > here + 1 and self._restart(b):
+                    self._add_other(v); self.stats["trials_moved"] += 1; self.stats["restarts"] += 1
+                    self.trial, self.probation = 0, 10
+                    return b
+        return cur
+
+    def _second_look(self, cur, v):
+        """The enlarged memory follows the target too. If it points at another place several times, the tracker goes back."""
+        s, zm = self.s, self.zm
+        if self.t % zm.every and not self.zoom_bad:
+            return cur
+        view = zm.view(self.now, zm.centre(self.zoom_box if self.zoom_bad else cur), cur)
+        b, score, _ = zm.look(view)
+        if b is not None and score >= s.zoom_sure and iou(b, cur) < 0.05 and not near(b, cur, 0.6) and not self._inside(b, cur):
+            self.zoom_bad = self.zoom_bad + 1 if self.zoom_bad and near(b, self.zoom_box) else 1
+            self.zoom_box = b
+            self.stats["zoom_doubt"] += self.zoom_bad == 1
+            self._gate()
+            if self.zoom_bad >= 3 and self._restart(b):
+                self._add_other(v); self.stats["switched_back"] += 1
+                self.zoom_bad, self.probation = 0, 10
+                return b
+            return cur
+        self.zoom_bad = 0
+        if self.t % zm.every == 0 and b is not None and score > 0 and iou(b, cur) > 0.5:
+            zm.add(view, cur)
         return cur
 
     def _switched(self, cur, v, own, other, best):
